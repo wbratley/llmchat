@@ -5,15 +5,15 @@ Order is build order; each ticket lands as its own commit(s) on `main`
 
 ## T1 — Project scaffold
 
-- [ ] `git init` (main), `.gitignore`, `.editorconfig` (copy `noted` conventions)
-- [ ] Gradle wrapper, `settings.gradle.kts`, root `build.gradle.kts`,
+- [x] `git init` (main), `.gitignore`, `.editorconfig` (copy `noted` conventions)
+- [x] Gradle wrapper, `settings.gradle.kts`, root `build.gradle.kts`,
       `app/build.gradle.kts`: AGP 8.x latest stable, Kotlin 2.x,
       Compose BOM, Room, OkHttp, Hilt, DataStore-free (EncryptedSharedPreferences),
       ktlint plugin (android style, like `noted`)
-- [ ] minSdk 26, targetSdk/compileSdk 35, namespace `com.wbratley.llmchat`
+- [x] minSdk 26, targetSdk/compileSdk 35, namespace `com.wbratley.llmchat`
       (or chosen id), `versionCode` from `BUILD_NUMBER` env like `noted`
-- [ ] Hilt `LlmChatApp`, empty Compose `MainActivity` ("LLMChat" placeholder)
-- [ ] `local.properties` / `ANDROID_HOME=/home/ice52/android-sdk` build works locally
+- [x] Hilt `LlmChatApp`, empty Compose `MainActivity` ("LLMChat" placeholder)
+- [x] `local.properties` / `ANDROID_HOME=/home/ice52/android-sdk` build works locally
 
 **DoD:** `./gradlew assembleDebug` produces an installable APK; `ktlintCheck`
 passes on the empty skeleton.
