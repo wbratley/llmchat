@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compose renders the whole UI; this only provides a no-action-bar base.
+         Material 3 theming (dark scheme, dynamic colors) is applied in Compose (T9). -->
+    <style name="Theme.LlmChat" parent="Theme.Material3.Dark.NoActionBar" />
+</resources>

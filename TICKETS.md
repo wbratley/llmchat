@@ -1,0 +1,148 @@
+# LLMChat — Tickets
+
+Order is build order; each ticket lands as its own commit(s) on `main`
+(CI runs on every push from T2 onward). See `PLAN.md` for architecture.
+
+## T1 — Project scaffold
+
+- [ ] `git init` (main), `.gitignore`, `.editorconfig` (copy `noted` conventions)
+- [ ] Gradle wrapper, `settings.gradle.kts`, root `build.gradle.kts`,
+      `app/build.gradle.kts`: AGP 8.x latest stable, Kotlin 2.x,
+      Compose BOM, Room, OkHttp, Hilt, DataStore-free (EncryptedSharedPreferences),
+      ktlint plugin (android style, like `noted`)
+- [ ] minSdk 26, targetSdk/compileSdk 35, namespace `com.wbratley.llmchat`
+      (or chosen id), `versionCode` from `BUILD_NUMBER` env like `noted`
+- [ ] Hilt `LlmChatApp`, empty Compose `MainActivity` ("LLMChat" placeholder)
+- [ ] `local.properties` / `ANDROID_HOME=/home/ice52/android-sdk` build works locally
+
+**DoD:** `./gradlew assembleDebug` produces an installable APK; `ktlintCheck`
+passes on the empty skeleton.
+
+## T2 — CI pipeline + repo + signing secrets
+
+- [ ] GitHub repo `wbratley/llmchat`, push
+- [ ] `.github/workflows/release.yml` — two jobs, mirroring `noted`:
+      `check` (ktlintCheck → lint → test), `release`
+      (assembleRelease → apksigner with secrets → action-gh-release, tag `v{run_number}`)
+- [ ] Generate `llmchat.jks` (keytool, RSA 2048, 10000d, alias `llmchat`),
+      set the four secrets (`SIGNING_KEY`, `KEY_ALIAS`, `KEY_STORE_PASSWORD`,
+      `KEY_PASSWORD`) in repo settings
+- [ ] `gradle.properties`, workflow needs Temurin 17 + Android SDK (preinstalled on runner)
+
+**DoD:** push to `main` → green `check`, and a GitHub Release with a signed
+APK appears (verify signature with `apksigner verify`).
+
+## T3 — Domain model + Room persistence
+
+- [ ] `domain`: `ChatSession`, `ChatMessage`, `ContentPart` (Text|Image),
+      `ChatRepository` interface, `MessageRole`
+- [ ] `data/local`: Room `ChatDatabase`, entities/DAOs for sessions+messages,
+      mappers (domain ↔ entity)
+- [ ] `ChatRepositoryImpl`: load/save sessions & messages,
+      auto-title conversation from first user message (first 40 chars)
+
+**DoD:** mappers + repo tests (fake DB in JVM where possible,
+in-memory DB instrumented test for DAO) pass.
+
+## T4 — OpenAI-compatible streaming API client
+
+- [ ] `data/remote`: request/response DTOs (messages incl. `ContentPart`,
+      completion chunks) — kotlinx.serialization
+- [ ] Pure JVM **SSE parser** (string stream → events; handles split chunks,
+      `data: [DONE]`, keep-alive comments, trailing errors)
+- [ ] `ChatApi` interface + OkHttp impl: `stream(messages) : Flow<ChatEvent>`
+      (`Token`, `Thinking(reasoning_content)`, `Done`, `Error(code, message)`);
+      cancellation-safe; connect/read timeouts
+- [ ] No Android deps in this package
+
+**DoD:** MockWebServer tests: happy-path stream with interleaved
+`reasoning_content`, mid-stream 500, HTTP 4xx error mapping, client
+cancellation, `[DONE]` handling. (Also verified against the live server at
+127.0.0.1:8080 during dev.)
+
+## T5 — Settings (server URL / model / key, connection test)
+
+- [ ] `SettingsStore` (EncryptedSharedPreferences): `serverUrl`, `model`,
+      optional `apiKey`; defaults prefilled via `BuildConfig`
+      (url `http://192.168.8.184:8080`, model `unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS`)
+- [ ] `SettingsScreen` (Compose): fields + **Test connection**
+      (`GET /v1/models` → show model list / error)
+- [ ] Network security config allowing cleartext (LAN)
+
+**DoD:** settings persist across app restart; Test connection against
+192.168.8.184:8080 shows the model; unit test for store defaults/parsing.
+
+## T6 — Chat UI (MVP conversation experience)
+
+- [ ] `ConversationsScreen`: list, new-chat FAB, (delete later/stretch)
+- [ ] `ChatScreen`: message list (user/assistant bubbles, image parts
+      rendered), streaming assistant bubble, "Thinking…" expander fed by
+      `reasoning_content`, **Stop** button while generating
+- [ ] Composer: auto-size text field, send (Enter), attach button, mic button
+      (placeholder until T8), failed-message state + retry
+- [ ] `ChatViewModel`: owns stream state (Idle/Streaming/Done/Error),
+      persists via `ChatRepository`, handles cancel
+
+**DoD:** manual E2E against 192.168.8.184:8080 — send text, watch tokens
+stream, Stop works, history survives app kill; ViewModel unit tests
+(fake repo, coroutines-test) for streaming states, stop, retry.
+
+## T7 — Image input
+
+- [ ] PhotoPicker (no permission), downscale ≤1600px + JPEG q80 ( Coil or
+      plain Bitmap processing — decide, prefer no extra dep),
+      `ContentPart.Image` in composer
+- [ ] Wire through `ChatRepository` → API client (data-URL)
+- [ ] Graceful failure vs text-only model: snackbar
+      "Server model doesn't support images (HTTP 500)", message marked failed
+- [ ] Image rendering in bubbles (sent + any received)
+
+**DoD:** unit test: image attachment produces correct `image_url` data URL in
+request body (MockWebServer capture); manual: send image to 8080 → clean
+error banner, no crash; image thumbnails render in list.
+
+## T8 — Voice input
+
+- [ ] `domain.Transcriber` interface; `voice/SpeechTranscriber`
+      (SpeechRecognizer impl: partials → text field, final → field,
+      errors surfaced)
+- [ ] Mic button UX in composer (idle → listening → done), error snackbar
+      when recognizer unavailable
+- [ ] Hilt wiring; `TRANSCRIBER` not needed in AndroidManifest (API-based)
+
+**DoD:** manual on phone: mic → speak → text appears → send → server replies;
+unit test for a `FakeTranscriber` driving the ViewModel (listening state,
+cancellation).
+
+## T9 — Instrumented tests + polish
+
+- [ ] Room DAO instrumented tests (in-memory), Compose UI smoke test
+      (launch → conversations screen renders)
+- [ ] Polish: empty states, error/retry copy, dark Material 3 theme
+      (lean dark, `noted`-ish), loading shimmer while connecting
+- [ ] README.md: features, build/test/run instructions, CI/secrets table
+      (copy `noted` README structure), Obtanium setup note
+
+**DoD:** `./gradlew test connectedCheck` passes on a connected device/emulator;
+README accurate.
+
+## T10 — Obtainium distribution check + Google Play prep notes
+
+- [ ] Verify a fresh Obtainium install from the GitHub Release works
+      (add repo as GitHub source on a device)
+- [ ] README section: Obtanium setup; Play-console track for later
+      (AAB, Play App Signing — deliberately deferred)
+
+**DoD:** app installable via Obtainium on the phone; README documents it.
+
+---
+
+### Dependencies
+
+```
+T1 → T2 → T3 ─┐
+              ├→ T5 → T6 → T7 ─┐
+              └→ T4 ───────────┘        ├→ T9 → T10
+                                        └→ T8
+```
+(T3/T4 parallelizable; T7/T8 parallelizable after T6.)

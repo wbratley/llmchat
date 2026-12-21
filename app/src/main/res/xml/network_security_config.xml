@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- LAN-only: the llama.cpp server is plain HTTP on the local network.
+         Tighten with per-domain cleartext rules once a host is fixed (T5). -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
