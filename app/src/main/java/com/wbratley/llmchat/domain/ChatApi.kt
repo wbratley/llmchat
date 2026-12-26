@@ -24,15 +24,33 @@ sealed class ChatEvent {
 data class ChatRequest(val model: String, val messages: List<ChatMessage>)
 
 /**
+ * Per-request server connection settings. Kept per-call (not global) so
+ * the UI can switch server/model mid-session and tests can vary it.
+ */
+data class ServerSettings(val serverUrl: String, val model: String, val apiKey: String?)
+
+/**
  * Transport to an OpenAI-compatible chat completions server.
  * Implementations must be cancellation-safe: cancelling the returned [Flow]
  * cancels the in-flight HTTP request.
  */
 interface ChatApi {
-    fun stream(request: ChatRequest): Flow<ChatEvent>
 
-    /** List model ids on the server (connectivity test). */
-    suspend fun fetchModels(): List<String>
+    /**
+     * Streams chat completion events for [request]. Events arrive in
+     * order: `Thinking` deltas, then `Token` deltas, then exactly one
+     * terminal event ([ChatEvent.Done] or [ChatEvent.Error]).
+     *
+     * The stream may also complete silently (no terminal event) if
+     * collection is cancelled.
+     */
+    fun stream(settings: ServerSettings, request: ChatRequest): Flow<ChatEvent>
+
+    /**
+     * Lists model ids available on the server. Throws on HTTP/network
+     * errors (the caller shows the message).
+     */
+    suspend fun fetchModels(settings: ServerSettings): List<String>
 }
 
 /** Monotonic-ish wall clock, injectable for tests. */

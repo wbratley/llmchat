@@ -1,0 +1,157 @@
+package com.wbratley.llmchat.data.remote
+
+import com.wbratley.llmchat.domain.ChatApi
+import com.wbratley.llmchat.domain.ChatEvent
+import com.wbratley.llmchat.domain.ChatRequest
+import com.wbratley.llmchat.domain.ServerSettings
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.ProducerScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.Buffer
+
+/**
+ * [ChatApi] over HTTP(S) against an OpenAI-compatible `/v1` server
+ * (llama.cpp `llama server` et al.).
+ *
+ * Cancellation-safe: cancelling the [stream] flow cancels the underlying
+ * OkHttp call, which closes the socket. No Android dependencies.
+ */
+class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
+
+    override fun stream(settings: ServerSettings, request: ChatRequest): Flow<ChatEvent> = callbackFlow {
+        val body = wireJson.encodeToString(
+            WireRequest.serializer(),
+            WireRequest.from(request)
+        )
+        val httpRequest = Request.Builder()
+            .url("${settings.serverUrl.trimEnd('/')}/v1/chat/completions")
+            .header("Content-Type", "application/json")
+            .apply { if (settings.apiKey != null) header("Authorization", "Bearer ${settings.apiKey}") }
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        val call = client.newCall(httpRequest)
+        invokeOnClose { call.cancel() }
+
+        val response = try {
+            withContext(Dispatchers.IO) { call.execute() }
+        } catch (e: CancellationException) {
+            close()
+            throw e
+        } catch (e: IOException) {
+            send(ChatEvent.Error("Cannot reach server: ${e.message}"))
+            close()
+            return@callbackFlow
+        }
+
+        if (!response.isSuccessful) {
+            val detail = readErrorDetail(response)
+            send(ChatEvent.Error("HTTP ${response.code}: $detail"))
+            response.close()
+            close()
+            return@callbackFlow
+        }
+
+        val source = response.body?.source()
+        if (source == null) {
+            send(ChatEvent.Error("Empty response from server"))
+            response.close()
+            close()
+            return@callbackFlow
+        }
+
+        val parser = SseParser()
+        try {
+            var streamEnded = false
+            outer@ while (!streamEnded) {
+                val chunk = withContext(Dispatchers.IO) {
+                    val buffer = Buffer()
+                    if (source.read(buffer, CHUNK_BYTES.toLong()) == -1L) {
+                        null
+                    } else {
+                        buffer.readUtf8()
+                    }
+                } ?: break
+                for (payload in parser.addChunk(chunk)) {
+                    streamEnded = !handleData(payload)
+                    if (streamEnded) break@outer
+                }
+            }
+            for (payload in parser.flush()) {
+                if (!handleData(payload)) break
+            }
+        } catch (e: CancellationException) {
+            // Stop button / app background: propagate cancellation; caller
+            // (repository) persists the partial answer.
+            throw e
+        } catch (e: IOException) {
+            send(ChatEvent.Error("Connection lost: ${e::class.simpleName}: ${e.message}"))
+        } finally {
+            response.close()
+            close()
+        }
+    }
+
+    override suspend fun fetchModels(settings: ServerSettings): List<String> {
+        val httpRequest = Request.Builder()
+            .url("${settings.serverUrl.trimEnd('/')}/v1/models")
+            .get()
+            .build()
+        val call = client.newCall(httpRequest)
+        return try {
+            val response = withContext(Dispatchers.IO) { call.execute() }
+            val text = withContext(Dispatchers.IO) { response.body?.string() }
+                ?: throw IOException("Empty response from server")
+            if (!response.isSuccessful) {
+                throw IOException("HTTP ${response.code}: $text")
+            }
+            withContext(Dispatchers.IO) {
+                wireJson.decodeFromString(WireModels.serializer(), text).data.map { it.id }
+            }
+        } finally {
+            call.cancel()
+        }
+    }
+
+    /** @return true to keep reading, false to stop the stream. */
+    private suspend fun ProducerScope<ChatEvent>.handleData(data: String): Boolean {
+        if (data == DONE) {
+            send(ChatEvent.Done)
+            return false
+        }
+        val chunk = try {
+            wireJson.decodeFromString(WireChunk.serializer(), data)
+        } catch (e: Exception) {
+            send(ChatEvent.Error("Malformed server response: ${e.message}"))
+            return false
+        }
+        val delta = chunk.choices.firstOrNull()?.delta
+        if (delta?.content != null) send(ChatEvent.Token(delta.content))
+        if (delta?.reasoning != null) send(ChatEvent.Thinking(delta.reasoning))
+        return true
+    }
+
+    private fun readErrorDetail(response: okhttp3.Response): String {
+        val text = try {
+            response.body?.string()?.take(MAX_ERROR_CHARS)
+        } catch (e: IOException) {
+            null
+        } ?: return "no details"
+        return runCatching {
+            wireJson.decodeFromString(WireError.serializer(), text).error.message
+        }.getOrNull()?.ifBlank { null } ?: text
+    }
+
+    private companion object {
+        const val DONE = "[DONE]"
+        const val CHUNK_BYTES = 8192
+        const val MAX_ERROR_CHARS = 500
+    }
+}

@@ -6,6 +6,7 @@ import com.wbratley.llmchat.domain.ChatSession
 import com.wbratley.llmchat.domain.ContentPart
 import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.MessageStatus
+import com.wbratley.llmchat.domain.ServerSettings
 import com.wbratley.llmchat.domain.WallClock
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -43,6 +44,7 @@ class ChatRepositoryImplTest {
 
     private val api = FakeChatApi()
     private val clock: WallClock = WallClock { 1000L }
+    private val settings = ServerSettings("http://test", "model-a", null)
 
     private val insertedMessages = mutableListOf<MessageEntity>()
     private val insertedSessions = mutableListOf<SessionEntity>()
@@ -88,7 +90,7 @@ class ChatRepositoryImplTest {
 
         val events = mutableListOf<ChatEvent>()
         launch {
-            repo.send(1L, "model-a", listOf(ContentPart.Text("hi"))).collect { events += it }
+            repo.send(1L, settings, listOf(ContentPart.Text("hi"))).collect { events += it }
         }
         advanceUntilIdle()
 
@@ -121,7 +123,7 @@ class ChatRepositoryImplTest {
 
         val events = mutableListOf<ChatEvent>()
         launch {
-            repo.send(2L, "m", listOf(ContentPart.Text("go"))).collect { events += it }
+            repo.send(2L, settings, listOf(ContentPart.Text("go"))).collect { events += it }
         }
         advanceUntilIdle()
 
@@ -140,7 +142,7 @@ class ChatRepositoryImplTest {
         launch {
             repo.send(
                 3L,
-                "m",
+                settings,
                 listOf(
                     ContentPart.Text("This is a rather long first user message that goes on and on")
                 )
@@ -158,7 +160,7 @@ class ChatRepositoryImplTest {
 
         val events = mutableListOf<ChatEvent>()
         val job = launch {
-            repo.send(4L, "m", listOf(ContentPart.Text("q"))).collect { events += it }
+            repo.send(4L, settings, listOf(ContentPart.Text("q"))).collect { events += it }
         }
         advanceUntilIdle()
         assertEquals(listOf<ChatEvent>(ChatEvent.Token("partial")), events)
@@ -186,7 +188,12 @@ class ChatRepositoryImplTest {
         coEvery { messageDao.history(any()) } returns listOf(seeded)
 
         launch {
-            repo.send(5L, "the-model", listOf(ContentPart.Text("second"))).collect { }
+            repo.send(
+                5L,
+                ServerSettings("http://test", "the-model", null),
+                listOf(ContentPart.Text("second"))
+            ).collect {
+            }
         }
         advanceUntilIdle()
 

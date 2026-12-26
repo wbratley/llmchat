@@ -21,9 +21,9 @@ interface ChatRepository {
      *
      * The user message is persisted immediately; the assistant message is
      * persisted when the stream finishes (Done), fails (Error), or is
-     * cancelled (partial answer is kept). [model] is the server model id.
+     * cancelled (partial answer is kept).
      */
-    fun send(sessionId: Long, model: String, parts: List<ContentPart>): Flow<ChatEvent>
+    fun send(sessionId: Long, settings: ServerSettings, parts: List<ContentPart>): Flow<ChatEvent>
 
     /** Deletes a conversation and all of its messages. */
     suspend fun deleteSession(sessionId: Long)

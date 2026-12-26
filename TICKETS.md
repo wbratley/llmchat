@@ -46,14 +46,14 @@ in-memory DB instrumented test for DAO) pass.
 
 ## T4 — OpenAI-compatible streaming API client
 
-- [ ] `data/remote`: request/response DTOs (messages incl. `ContentPart`,
+- [x] `data/remote`: request/response DTOs (messages incl. `ContentPart`,
       completion chunks) — kotlinx.serialization
-- [ ] Pure JVM **SSE parser** (string stream → events; handles split chunks,
+- [x] Pure JVM **SSE parser** (string stream → events; handles split chunks,
       `data: [DONE]`, keep-alive comments, trailing errors)
-- [ ] `ChatApi` interface + OkHttp impl: `stream(messages) : Flow<ChatEvent>`
+- [x] `ChatApi` interface + OkHttp impl: `stream(messages) : Flow<ChatEvent>`
       (`Token`, `Thinking(reasoning_content)`, `Done`, `Error(code, message)`);
       cancellation-safe; connect/read timeouts
-- [ ] No Android deps in this package
+- [x] No Android deps in this package
 
 **DoD:** MockWebServer tests: happy-path stream with interleaved
 `reasoning_content`, mid-stream 500, HTTP 4xx error mapping, client
