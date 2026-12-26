@@ -74,18 +74,24 @@ cancellation, `[DONE]` handling. (Also verified against the live server at
 
 ## T6 — Chat UI (MVP conversation experience)
 
-- [ ] `ConversationsScreen`: list, new-chat FAB, (delete later/stretch)
-- [ ] `ChatScreen`: message list (user/assistant bubbles, image parts
+- [x] `ConversationsScreen`: list, new-chat FAB, (delete later/stretch)
+- [x] `ChatScreen`: message list (user/assistant bubbles, image parts
       rendered), streaming assistant bubble, "Thinking…" expander fed by
       `reasoning_content`, **Stop** button while generating
-- [ ] Composer: auto-size text field, send (Enter), attach button, mic button
+- [x] Composer: auto-size text field, send (Enter), attach button, mic button
       (placeholder until T8), failed-message state + retry
-- [ ] `ChatViewModel`: owns stream state (Idle/Streaming/Done/Error),
+- [x] `ChatViewModel`: owns stream state (Idle/Streaming/Done/Error),
       persists via `ChatRepository`, handles cancel
 
 **DoD:** manual E2E against 192.168.8.184:8080 — send text, watch tokens
-stream, Stop works, history survives app kill; ViewModel unit tests
+stream, Stop works, history survives app kill (pending: on-device via
+Obtainium install); ViewModel unit tests
 (fake repo, coroutines-test) for streaming states, stop, retry.
+
+Notes: attach/mic composer buttons land with T7/T8 (no core-set icon for
+them yet). Repo `retry()` re-streams against existing history after removing
+the failed placeholder; final persistence (incl. Stop's partial answer) runs
+on a write scope that survives collector cancellation.
 
 ## T7 — Image input
 

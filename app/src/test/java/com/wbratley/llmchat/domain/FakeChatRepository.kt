@@ -1,0 +1,58 @@
+package com.wbratley.llmchat.domain
+
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+
+/**
+ * Scripted [ChatRepository] for ViewModel tests.
+ *
+ * [send]/[retry] emit [script] in order; with [hangAfterScript] the stream
+ * stays open until the collecting job is cancelled (to exercise Stop).
+ */
+class FakeChatRepository : ChatRepository {
+
+    val script = mutableListOf<ChatEvent>()
+    var hangAfterScript = false
+
+    val userMessagesSent = mutableListOf<List<ContentPart>>()
+    val retriedFailedIds = mutableListOf<Long>()
+    val deletedSessionIds = mutableListOf<Long>()
+    val sendSettings = mutableListOf<ServerSettings>()
+    val retrySettings = mutableListOf<ServerSettings>()
+
+    /** Backing store for [messages]. */
+    val messagesFlow = MutableStateFlow<List<ChatMessage>>(emptyList())
+
+    /** Backing store for [sessions]. */
+    val sessionsFlow = MutableStateFlow<List<ChatSession>>(emptyList())
+
+    override fun sessions(): Flow<List<ChatSession>> = sessionsFlow
+
+    override fun messages(sessionId: Long): Flow<List<ChatMessage>> = messagesFlow
+
+    override suspend fun createSession(): Long = 1L
+
+    override suspend fun deleteSession(sessionId: Long) {
+        deletedSessionIds += sessionId
+    }
+
+    override fun send(sessionId: Long, settings: ServerSettings, parts: List<ContentPart>): Flow<ChatEvent> = flow {
+        sendSettings += settings
+        userMessagesSent += parts
+        script.forEach { emit(it) }
+        if (hangAfterScript) {
+            awaitCancellation()
+        }
+    }
+
+    override fun retry(sessionId: Long, settings: ServerSettings, failedMessageId: Long): Flow<ChatEvent> = flow {
+        retrySettings += settings
+        retriedFailedIds += failedMessageId
+        script.forEach { emit(it) }
+        if (hangAfterScript) {
+            awaitCancellation()
+        }
+    }
+}

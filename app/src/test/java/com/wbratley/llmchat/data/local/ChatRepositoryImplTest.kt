@@ -8,23 +8,16 @@ import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.MessageStatus
 import com.wbratley.llmchat.domain.ServerSettings
 import com.wbratley.llmchat.domain.WallClock
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.every
-import io.mockk.impl.annotations.MockK
-import io.mockk.junit4.MockKRule
-import io.mockk.just
-import io.mockk.runs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.serializer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Rule
 import org.junit.Test
 
 private val contentPartList: KSerializer<List<ContentPart>> = serializer()
@@ -36,47 +29,35 @@ private fun String.toTextPart(): String = com.wbratley.llmchat.data.local.json
 
 class ChatRepositoryImplTest {
 
-    @MockK
-    private lateinit var sessionDao: SessionDao
-
-    @MockK
-    private lateinit var messageDao: MessageDao
-
+    private val sessionDao = FakeSessionDao()
+    private val messageDao = FakeMessageDao()
     private val api = FakeChatApi()
     private val clock: WallClock = WallClock { 1000L }
     private val settings = ServerSettings("http://test", "model-a", null)
-
-    private val insertedMessages = mutableListOf<MessageEntity>()
-    private val insertedSessions = mutableListOf<SessionEntity>()
-
-    @get:Rule
-    val mockK: MockKRule = MockKRule(this)
 
     private lateinit var repo: ChatRepositoryImpl
 
     @Before
     fun setUp() {
-        repo = ChatRepositoryImpl(sessionDao, messageDao, api, clock)
-        coEvery { sessionDao.insert(any()) } answers {
-            insertedSessions += firstArg<SessionEntity>()
-            1L
-        }
-        coEvery { messageDao.insert(any()) } answers {
-            insertedMessages += firstArg<MessageEntity>()
-            1L
-        }
-        coEvery { sessionDao.touch(any(), any<Long>()) } just runs
-        coEvery { sessionDao.setTitleIfBlank(any(), any()) } just runs
-        coEvery { messageDao.history(any()) } returns emptyList()
-        coEvery { messageDao.deleteBySession(any()) } just runs
-        coEvery { sessionDao.delete(any()) } just runs
+        // Unconfined so the write-scope finalization runs synchronously on the
+        // test thread (deterministic without waiting on a real IO pool).
+        repo = ChatRepositoryImpl(
+            sessionDao,
+            messageDao,
+            api,
+            clock,
+            writeDispatcher = Dispatchers.Unconfined
+        )
     }
 
     @Test
     fun createSession_persistsUntitledSession() = runTest {
         val id = repo.createSession()
+
         assertEquals(1L, id)
-        assertEquals(listOf(SessionEntity(0, null, 1000L, 1000L)), insertedSessions)
+        val session = sessionDao.sessions.single()
+        assertEquals(null, session.title)
+        assertEquals(1000L, session.createdAt)
     }
 
     @Test
@@ -104,13 +85,13 @@ class ChatRepositoryImplTest {
             events
         )
 
-        assertEquals(2, insertedMessages.size)
-        val user = insertedMessages[0]
+        assertEquals(2, messageDao.inserted.size)
+        val user = messageDao.inserted[0]
         assertEquals("USER", user.role)
         assertEquals(1L, user.sessionId)
         assertEquals("hi", user.partsJson.toTextPart())
 
-        val assistant = insertedMessages[1]
+        val assistant = messageDao.inserted[1]
         assertEquals("ASSISTANT", assistant.role)
         assertEquals("Hello", assistant.partsJson.toTextPart())
         assertEquals("hmm", assistant.reasoning)
@@ -129,13 +110,14 @@ class ChatRepositoryImplTest {
 
         assertEquals(listOf<ChatEvent>(ChatEvent.Error("server exploded")), events)
 
-        val assistant = insertedMessages[1]
+        val assistant = messageDao.inserted[1]
         assertEquals("FAILED", assistant.status)
         assertEquals("ASSISTANT", assistant.role)
     }
 
     @Test
     fun send_titlesSessionFromFirstUserText() = runTest {
+        sessionDao.sessions += SessionEntity(3L, null, 1L, 1L)
         api.script += ChatEvent.Token("ok")
         api.script += ChatEvent.Done
 
@@ -150,7 +132,8 @@ class ChatRepositoryImplTest {
         }
         advanceUntilIdle()
 
-        coVerify { sessionDao.setTitleIfBlank(3L, "This is a rather long first user message") }
+        val session = sessionDao.sessions.single { it.id == 3L }
+        assertEquals("This is a rather long first user message", session.title)
     }
 
     @Test
@@ -168,14 +151,16 @@ class ChatRepositoryImplTest {
         job.cancel()
         advanceUntilIdle()
 
-        assertEquals(2, insertedMessages.size)
-        val assistant = insertedMessages[1]
+        // The partial answer must be persisted even though the collector is
+        // cancelled (the write scope survives).
+        assertEquals(2, messageDao.inserted.size)
+        val assistant = messageDao.inserted[1]
         assertEquals("partial", assistant.partsJson.toTextPart())
         assertEquals("OK", assistant.status)
     }
 
     @Test
-    fun send_requestsApiWithHistoryFromDao() = runTest {
+    fun send_requestsApiWithHistoryIncludingNewUserMessage() = runTest {
         val seeded = MessageEntity(
             id = 10,
             sessionId = 5L,
@@ -185,34 +170,69 @@ class ChatRepositoryImplTest {
             createdAt = 1L,
             status = "OK"
         )
-        coEvery { messageDao.history(any()) } returns listOf(seeded)
+        messageDao.inserted += seeded
 
         launch {
             repo.send(
                 5L,
                 ServerSettings("http://test", "the-model", null),
                 listOf(ContentPart.Text("second"))
-            ).collect {
-            }
+            ).collect { }
         }
         advanceUntilIdle()
 
         val request = api.requests.single()
         assertEquals("the-model", request.model)
         val history = request.messages
-        assertEquals(1, history.size)
-        assertEquals(MessageRole.USER, history.single().role)
+        assertEquals(2, history.size)
+        assertEquals(MessageRole.USER, history[0].role)
+        assertEquals(MessageRole.USER, history[1].role)
 
-        val user = insertedMessages.first { it.role == "USER" }
-        assertEquals("second", user.partsJson.toTextPart())
+        val sentUser = messageDao.inserted.first { it.role == "USER" && it.id != 10L }
+        assertEquals("second", sentUser.partsJson.toTextPart())
+    }
+
+    @Test
+    fun retry_removesFailedPlaceholderAndPersistsNewReply() = runTest {
+        val user = MessageEntity(1L, 6L, "USER", "[]", null, 1L, "OK")
+        val failed = MessageEntity(2L, 6L, "ASSISTANT", "[]", null, 2L, "FAILED")
+        messageDao.inserted += user
+        messageDao.inserted += failed
+
+        api.script += ChatEvent.Token("retry-ok")
+        api.script += ChatEvent.Done
+
+        val events = mutableListOf<ChatEvent>()
+        launch {
+            repo.retry(6L, settings, failed.id).collect { events += it }
+        }
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf<ChatEvent>(ChatEvent.Token("retry-ok"), ChatEvent.Done),
+            events
+        )
+
+        // The failed placeholder is gone; the new reply is OK.
+        assertTrue(messageDao.inserted.none { it.id == 2L })
+        val assistants = messageDao.inserted.filter { it.role == "ASSISTANT" }
+        assertEquals(1, assistants.size)
+        assertEquals("retry-ok", assistants.single().partsJson.toTextPart())
+        assertEquals("OK", assistants.single().status)
+
+        // Retry must not insert another user message, and the request history
+        // is the conversation as it stands (the placeholder already removed).
+        assertEquals(1, messageDao.inserted.count { it.role == "USER" })
+        val history = api.requests.single().messages
+        assertEquals(listOf<MessageRole>(MessageRole.USER), history.map { it.role })
     }
 
     @Test
     fun sessions_and_messages_mapEntities() = runTest {
         val sessionEntity = SessionEntity(1, "t", 1, 2)
-        every { sessionDao.observeAll() } returns flowOf(listOf(sessionEntity))
+        sessionDao.sessions += sessionEntity
         val messageEntity = MessageEntity(2, 1L, "ASSISTANT", "[]", null, 3, "OK")
-        every { messageDao.observeAll(1L) } returns flowOf(listOf(messageEntity))
+        messageDao.inserted += messageEntity
 
         val sessions = repo.sessions().first()
         assertEquals(listOf(ChatSession(1, "t", 1, 2)), sessions)
@@ -226,8 +246,12 @@ class ChatRepositoryImplTest {
 
     @Test
     fun deleteSession_removesMessagesAndSession() = runTest {
+        sessionDao.sessions += SessionEntity(9L, "t", 1, 2)
+        messageDao.inserted += MessageEntity(1L, 9L, "USER", "[]", null, 1L, "OK")
+
         repo.deleteSession(9L)
-        coVerify { messageDao.deleteBySession(9L) }
-        coVerify { sessionDao.delete(9L) }
+
+        assertTrue(sessionDao.sessions.isEmpty())
+        assertTrue(messageDao.inserted.isEmpty())
     }
 }

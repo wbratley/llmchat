@@ -1,0 +1,333 @@
+package com.wbratley.llmchat.ui.chat
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.wbratley.llmchat.domain.ChatMessage
+import com.wbratley.llmchat.domain.ContentPart
+import com.wbratley.llmchat.domain.MessageRole
+import com.wbratley.llmchat.domain.MessageStatus
+
+/**
+ * One conversation: message list, streaming assistant bubble with a
+ * collapsible "Thinking…" section, and the composer with send/stop.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun chatScreen(viewModel: ChatViewModel = viewModel(), onBack: () -> Unit) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val messages = visibleMessages(state)
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(state.text, messages) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.size - 1)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(state.sessionTitle) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.Bottom
+            ) {
+                items(messages) { message ->
+                    messageRow(
+                        message = message,
+                        isTrailing = state.generating.not() && message == state.messages.lastOrNull(),
+                        streamingError = state.error,
+                        onRetry = viewModel::retryLast
+                    )
+                }
+                if (state.generating &&
+                    (state.text.isNotEmpty() || state.thinking.isNotEmpty() || state.error != null)
+                ) {
+                    item {
+                        streamingBubble(
+                            thinking = state.thinking,
+                            text = state.text,
+                            error = state.error
+                        )
+                    }
+                } else if (state.generating) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Start
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .padding(end = 8.dp)
+                            )
+                            Text(
+                                text = "Thinking…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            composer(
+                draft = state.draft,
+                generating = state.generating,
+                onDraftChange = viewModel::onDraftChange,
+                onSend = viewModel::send,
+                onStop = viewModel::stop
+            )
+        }
+    }
+}
+
+/**
+ * While generating, the trailing persisted assistant message is the reply
+ * that is currently streaming (the repository persists it exactly once, at
+ * stream end): hide it so only the live bubble renders.
+ */
+private fun visibleMessages(state: ChatState): List<ChatMessage> {
+    val messages = state.messages
+    return if (state.generating && messages.lastOrNull()?.role == MessageRole.ASSISTANT) {
+        messages.dropLast(1)
+    } else {
+        messages
+    }
+}
+
+@Composable
+private fun messageRow(message: ChatMessage, isTrailing: Boolean, streamingError: String?, onRetry: () -> Unit) {
+    val isUser = message.role == MessageRole.USER
+    val backgroundColor = if (isUser) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .background(
+                    color = backgroundColor,
+                    shape = RoundedCornerShape(16.dp)
+                )
+                .padding(12.dp)
+        ) {
+            message.parts.forEach { part ->
+                when (part) {
+                    is ContentPart.Text -> Text(text = part.text)
+
+                    // Images render in T7; show a placeholder until then.
+                    is ContentPart.Image -> Text(text = "[image]")
+                }
+            }
+            if (!message.reasoning.isNullOrBlank()) {
+                thinkingExpander(text = message.reasoning.orEmpty())
+            }
+            if (message.status == MessageStatus.FAILED) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Warning,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = streamingError ?: "Failed",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    if (isTrailing) {
+                        TextButton(onClick = onRetry, modifier = Modifier.padding(start = 8.dp)) {
+                            Text("Retry")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun streamingBubble(thinking: String, text: String, error: String?) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.Start
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .background(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(16.dp)
+                )
+                .padding(12.dp)
+        ) {
+            if (thinking.isNotEmpty()) {
+                thinkingExpander(text = thinking, defaultExpanded = true)
+            }
+            if (text.isNotEmpty()) {
+                Text(text = text)
+            }
+            if (error != null) {
+                Text(
+                    text = error,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+/** Collapsible model-reasoning section ("Thinking…"). */
+@Composable
+private fun thinkingExpander(text: String, defaultExpanded: Boolean = false) {
+    var expanded by remember { mutableStateOf(defaultExpanded) }
+    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { expanded = !expanded }, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Toggle thinking"
+                )
+            }
+            Text(
+                text = "Thinking…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (expanded) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun composer(
+    draft: String,
+    generating: Boolean,
+    onDraftChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedTextField(
+            value = draft,
+            onValueChange = onDraftChange,
+            modifier = Modifier.weight(1f),
+            placeholder = { Text("Message") },
+            maxLines = 10,
+            shape = RoundedCornerShape(16.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { onSend() })
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        if (generating) {
+            Button(onClick = onStop) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Stop")
+            }
+        } else {
+            IconButton(
+                onClick = onSend,
+                enabled = draft.trim().isNotBlank()
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send"
+                )
+            }
+        }
+    }
+}

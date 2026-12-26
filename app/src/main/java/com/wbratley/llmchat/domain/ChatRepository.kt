@@ -25,6 +25,16 @@ interface ChatRepository {
      */
     fun send(sessionId: Long, settings: ServerSettings, parts: List<ContentPart>): Flow<ChatEvent>
 
+    /**
+     * Re-streams the assistant reply for the existing conversation history
+     * (retry after a failed message).
+     *
+     * [failedMessageId] must be the id of a FAILED assistant message in
+     * [sessionId]; it is removed before the new reply is streamed. No user
+     * message is inserted.
+     */
+    fun retry(sessionId: Long, settings: ServerSettings, failedMessageId: Long): Flow<ChatEvent>
+
     /** Deletes a conversation and all of its messages. */
     suspend fun deleteSession(sessionId: Long)
 }
