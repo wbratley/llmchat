@@ -20,14 +20,14 @@ passes on the empty skeleton.
 
 ## T2 — CI pipeline + repo + signing secrets
 
-- [ ] GitHub repo `wbratley/llmchat`, push
-- [ ] `.github/workflows/release.yml` — two jobs, mirroring `noted`:
+- [x] GitHub repo `wbratley/llmchat`, push
+- [x] `.github/workflows/release.yml` — two jobs, mirroring `noted`:
       `check` (ktlintCheck → lint → test), `release`
       (assembleRelease → apksigner with secrets → action-gh-release, tag `v{run_number}`)
-- [ ] Generate `llmchat.jks` (keytool, RSA 2048, 10000d, alias `llmchat`),
+- [x] Generate `llmchat.jks` (keytool, RSA 2048, 10000d, alias `llmchat`),
       set the four secrets (`SIGNING_KEY`, `KEY_ALIAS`, `KEY_STORE_PASSWORD`,
       `KEY_PASSWORD`) in repo settings
-- [ ] `gradle.properties`, workflow needs Temurin 17 + Android SDK (preinstalled on runner)
+- [x] `gradle.properties`, workflow needs Temurin 17 + Android SDK (preinstalled on runner)
 
 **DoD:** push to `main` → green `check`, and a GitHub Release with a signed
 APK appears (verify signature with `apksigner verify`).
