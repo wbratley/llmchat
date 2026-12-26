@@ -1,0 +1,24 @@
+package com.wbratley.llmchat.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SessionDao {
+    @Query("SELECT * FROM sessions ORDER BY lastMessageAt DESC, id DESC")
+    fun observeAll(): Flow<List<SessionEntity>>
+
+    @Insert
+    suspend fun insert(session: SessionEntity): Long
+
+    @Query("UPDATE sessions SET lastMessageAt = :lastMessageAt WHERE id = :id")
+    suspend fun touch(id: Long, lastMessageAt: Long)
+
+    @Query("UPDATE sessions SET title = :title WHERE id = :id AND (title IS NULL OR title = '')")
+    suspend fun setTitleIfBlank(id: Long, title: String)
+
+    @Query("DELETE FROM sessions WHERE id = :id")
+    suspend fun delete(id: Long)
+}

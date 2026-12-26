@@ -34,11 +34,11 @@ APK appears (verify signature with `apksigner verify`).
 
 ## T3 — Domain model + Room persistence
 
-- [ ] `domain`: `ChatSession`, `ChatMessage`, `ContentPart` (Text|Image),
+- [x] `domain`: `ChatSession`, `ChatMessage`, `ContentPart` (Text|Image),
       `ChatRepository` interface, `MessageRole`
-- [ ] `data/local`: Room `ChatDatabase`, entities/DAOs for sessions+messages,
+- [x] `data/local`: Room `ChatDatabase`, entities/DAOs for sessions+messages,
       mappers (domain ↔ entity)
-- [ ] `ChatRepositoryImpl`: load/save sessions & messages,
+- [x] `ChatRepositoryImpl`: load/save sessions & messages,
       auto-title conversation from first user message (first 40 chars)
 
 **DoD:** mappers + repo tests (fake DB in JVM where possible,

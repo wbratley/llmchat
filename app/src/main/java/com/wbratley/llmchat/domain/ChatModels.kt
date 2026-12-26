@@ -1,0 +1,59 @@
+package com.wbratley.llmchat.domain
+
+import kotlinx.serialization.Serializable
+
+/** Roles for a single message in a chat. */
+enum class MessageRole {
+    USER,
+    ASSISTANT,
+    SYSTEM
+}
+
+/** Whether the message was delivered successfully by the server. */
+enum class MessageStatus {
+    OK,
+    FAILED
+}
+
+/**
+ * One piece of message content, in order.
+ * Mirrors the OpenAI wire shape: [ContentPart.Text] is a text segment,
+ * [ContentPart.Image] is an inline image (data URL), which works against any
+ * vision-capable server; text-only servers reject image parts, and the client
+ * surfaces that error.
+ */
+@Serializable
+sealed class ContentPart {
+    @Serializable
+    data class Text(val text: String) : ContentPart()
+
+    @Serializable
+    data class Image(
+        /** `data:` URL (base64), e.g. `data:image/jpeg;base64,...`. */
+        val dataUrl: String,
+        val mimeType: String,
+        val width: Int,
+        val height: Int
+    ) : ContentPart()
+}
+
+/** A single message in a [ChatSession]. [id] is 0 until persisted. */
+data class ChatMessage(
+    val id: Long,
+    val sessionId: Long,
+    val role: MessageRole,
+    val parts: List<ContentPart>,
+    /** Model reasoning/thinking text, if the server streamed one. */
+    val reasoning: String?,
+    val createdAt: Long,
+    val status: MessageStatus = MessageStatus.OK
+)
+
+/** A conversation between the user and the model. */
+data class ChatSession(
+    val id: Long,
+    /** Null/empty until the first user message titles it. */
+    val title: String?,
+    val createdAt: Long,
+    val lastMessageAt: Long
+)
