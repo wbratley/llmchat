@@ -1,0 +1,139 @@
+package com.wbratley.llmchat.ui.settings
+
+import com.wbratley.llmchat.domain.ChatApi
+import com.wbratley.llmchat.domain.ChatEvent
+import com.wbratley.llmchat.domain.ChatRequest
+import com.wbratley.llmchat.domain.ServerSettings
+import com.wbratley.llmchat.domain.SettingsStore
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class SettingsViewModelTest {
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private class FakeStore(var stored: ServerSettings? = null) : SettingsStore {
+        override fun load(): ServerSettings = stored
+            ?: ServerSettings("http://default", "default-model", null)
+
+        override fun save(settings: ServerSettings) {
+            stored = settings
+        }
+    }
+
+    private class FakeApi : ChatApi {
+        var result: Result<List<String>> = Result.success(listOf("m1"))
+
+        override fun stream(settings: ServerSettings, request: ChatRequest): Flow<ChatEvent> = flow { }
+
+        override suspend fun fetchModels(settings: ServerSettings): List<String> = if (result.isFailure) {
+            throw result.exceptionOrNull() ?: IOException("boom")
+        } else {
+            result.getOrThrow()
+        }
+    }
+
+    @Test
+    fun seedsStateFromStore() {
+        val store = FakeStore(ServerSettings("http://s:8080", "the-model", "k"))
+        val vm = SettingsViewModel(store, FakeApi())
+
+        assertEquals("http://s:8080", vm.state.value.url)
+        assertEquals("the-model", vm.state.value.model)
+        assertEquals("k", vm.state.value.apiKey)
+    }
+
+    @Test
+    fun trackChangesUpdateNormalizedUrl() {
+        val vm = SettingsViewModel(FakeStore(), FakeApi())
+        vm.onUrlChange("192.168.8.184:8080")
+        assertEquals("http://192.168.8.184:8080", vm.state.value.normalizedUrl)
+        vm.onUrlChange("")
+        assertNull(vm.state.value.normalizedUrl)
+        vm.onModelChange("m")
+        vm.onApiKeyChange("k")
+        assertEquals("m", vm.state.value.model)
+        assertEquals("k", vm.state.value.apiKey)
+    }
+
+    @Test
+    fun testConnectionSuccessListsModels() = runTest {
+        val api = FakeApi().apply { result = Result.success(listOf("a", "b")) }
+        val vm = SettingsViewModel(FakeStore(), api)
+        vm.onUrlChange("http://s")
+        vm.onModelChange("m")
+        vm.testConnection()
+
+        val test = vm.state.value.test
+        assertTrue(test is TestState.Success)
+        assertEquals(listOf("a", "b"), (test as TestState.Success).models)
+    }
+
+    @Test
+    fun testConnectionFailureShowsMessage() = runTest {
+        val api = FakeApi().apply { result = Result.failure(IOException("nope")) }
+        val vm = SettingsViewModel(FakeStore(), api)
+        vm.onUrlChange("http://s")
+        vm.onModelChange("m")
+        vm.testConnection()
+
+        val test = vm.state.value.test
+        assertTrue(test is TestState.Failure)
+        assertEquals("nope", (test as TestState.Failure).message)
+    }
+
+    @Test
+    fun testConnectionWithoutUrlFailsFast() {
+        val vm = SettingsViewModel(FakeStore(), FakeApi())
+        vm.onUrlChange("")
+        vm.testConnection()
+
+        val test = vm.state.value.test
+        assertTrue(test is TestState.Failure)
+    }
+
+    @Test
+    fun saveNormalizesAndStores() {
+        val store = FakeStore()
+        val vm = SettingsViewModel(store, FakeApi())
+        vm.onUrlChange("  192.168.8.184:8080 ")
+        vm.onModelChange("  the-model ")
+        vm.onApiKeyChange("  ")
+        vm.save()
+
+        val stored = (store as FakeStore).stored!!
+        assertEquals("http://192.168.8.184:8080", stored.serverUrl)
+        assertEquals("the-model", stored.model)
+        assertNull(stored.apiKey)
+    }
+
+    @Test
+    fun saveIsNoopForUnusableUrl() {
+        val store = FakeStore()
+        val vm = SettingsViewModel(store, FakeApi())
+        vm.onUrlChange("")
+        vm.save()
+
+        assertNull((store as FakeStore).stored)
+    }
+}

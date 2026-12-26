@@ -1,0 +1,38 @@
+package com.wbratley.llmchat.di
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import com.wbratley.llmchat.data.local.EncryptedSettingsStore
+import com.wbratley.llmchat.domain.SettingsStore
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object SettingsModule {
+
+    @Provides
+    @Singleton
+    fun provideEncryptedPrefs(@ApplicationContext context: Context): SharedPreferences {
+        val masterKey = MasterKey.Builder(context).build()
+        return EncryptedSharedPreferences.create(
+            context,
+            PREFS_NAME,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+
+    @Provides
+    @Singleton
+    fun provideSettingsStore(prefs: SharedPreferences): SettingsStore = EncryptedSettingsStore(prefs)
+
+    private const val PREFS_NAME = "llmchat_settings"
+}

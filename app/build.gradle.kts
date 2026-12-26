@@ -26,6 +26,16 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("BUILD_NUMBER")?.toIntOrNull()) ?: 1
         versionName = "1.${System.getenv("BUILD_NUMBER") ?: "0"}"
+        buildConfigField(
+            "String",
+            "DEFAULT_SERVER_URL",
+            "\"http://192.168.8.184:8080\""
+        )
+        buildConfigField(
+            "String",
+            "DEFAULT_MODEL",
+            "\"unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS\""
+        )
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -41,6 +51,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -63,8 +74,10 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:$lifecycleVersion")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:$lifecycleVersion")
 
     implementation("com.google.dagger:hilt-android:$hiltVersion")

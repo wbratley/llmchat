@@ -62,12 +62,12 @@ cancellation, `[DONE]` handling. (Also verified against the live server at
 
 ## T5 — Settings (server URL / model / key, connection test)
 
-- [ ] `SettingsStore` (EncryptedSharedPreferences): `serverUrl`, `model`,
+- [x] `SettingsStore` (EncryptedSharedPreferences): `serverUrl`, `model`,
       optional `apiKey`; defaults prefilled via `BuildConfig`
       (url `http://192.168.8.184:8080`, model `unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS`)
-- [ ] `SettingsScreen` (Compose): fields + **Test connection**
+- [x] `SettingsScreen` (Compose): fields + **Test connection**
       (`GET /v1/models` → show model list / error)
-- [ ] Network security config allowing cleartext (LAN)
+- [x] Network security config allowing cleartext (LAN)
 
 **DoD:** settings persist across app restart; Test connection against
 192.168.8.184:8080 shows the model; unit test for store defaults/parsing.

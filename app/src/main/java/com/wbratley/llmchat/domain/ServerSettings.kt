@@ -1,0 +1,27 @@
+package com.wbratley.llmchat.domain
+
+/**
+ * Per-request server connection settings. Kept per-call (not global) so
+ * the UI can switch server/model mid-session and tests can vary it.
+ */
+data class ServerSettings(val serverUrl: String, val model: String, val apiKey: String?) {
+    companion object {
+        /**
+         * Normalizes a user-entered server URL for storage/display.
+         *
+         * Accepts `host:port` (assumed `http://`), strips whitespace and
+         * trailing slashes, and preserves an explicit `https://`.
+         * Returns null when the input has no usable host.
+         */
+        fun normalizeUrl(raw: String): String? {
+            var url = raw.trim()
+            if (url.isEmpty()) return null
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                url = "http://$url"
+            }
+            val host = url.substringAfter("://", "").substringBefore('/')
+            if (host.isEmpty()) return null
+            return url.trimEnd('/')
+        }
+    }
+}

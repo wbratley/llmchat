@@ -24,12 +24,6 @@ sealed class ChatEvent {
 data class ChatRequest(val model: String, val messages: List<ChatMessage>)
 
 /**
- * Per-request server connection settings. Kept per-call (not global) so
- * the UI can switch server/model mid-session and tests can vary it.
- */
-data class ServerSettings(val serverUrl: String, val model: String, val apiKey: String?)
-
-/**
  * Transport to an OpenAI-compatible chat completions server.
  * Implementations must be cancellation-safe: cancelling the returned [Flow]
  * cancels the in-flight HTTP request.
