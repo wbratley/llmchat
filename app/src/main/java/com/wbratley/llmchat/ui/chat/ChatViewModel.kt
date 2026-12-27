@@ -4,12 +4,11 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.wbratley.llmchat.domain.ChatEvent
-import com.wbratley.llmchat.domain.ChatMessage
 import com.wbratley.llmchat.domain.ChatRepository
 import com.wbratley.llmchat.domain.ContentPart
 import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.MessageStatus
-import com.wbratley.llmchat.domain.ServerSettings
+import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.SettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -36,12 +35,16 @@ import kotlinx.coroutines.launch
  */
 data class ChatState(
     val sessionTitle: String = "Chat",
-    val messages: List<ChatMessage> = emptyList(),
+    val messages: List<com.wbratley.llmchat.domain.ChatMessage> = emptyList(),
     val draft: String = "",
     val generating: Boolean = false,
     val thinking: String = "",
     val text: String = "",
-    val error: String? = null
+    val error: String? = null,
+    /** Web search enabled for this conversation (off by default). */
+    val searchEnabled: Boolean = false,
+    /** Search queries in flight for the streaming reply (chips under it). */
+    val searching: List<String> = emptyList()
 )
 
 @HiltViewModel
@@ -68,8 +71,15 @@ constructor(
         }
         viewModelScope.launch {
             repository.sessions()
-                .map { sessions -> sessions.firstOrNull { it.id == sessionId }?.title }
-                .collect { title -> _state.update { it.copy(sessionTitle = title ?: "Chat") } }
+                .map { sessions -> sessions.firstOrNull { it.id == sessionId } }
+                .collect { session ->
+                    _state.update {
+                        it.copy(
+                            sessionTitle = session?.title ?: "Chat",
+                            searchEnabled = session?.searchEnabled ?: false
+                        )
+                    }
+                }
         }
     }
 
@@ -83,7 +93,14 @@ constructor(
         val text = s.draft.trim()
         if (text.isEmpty() || s.generating) return
         _state.update { it.copy(draft = "") }
-        beginStream(repository.send(sessionId, settingsStore.load(), listOf(ContentPart.Text(text))))
+        beginStream(
+            repository.send(
+                sessionId,
+                settingsStore.load(),
+                search(),
+                listOf(ContentPart.Text(text))
+            )
+        )
     }
 
     /** Re-streams the reply after the trailing assistant message failed. */
@@ -92,7 +109,17 @@ constructor(
         if (s.generating) return
         val failed = s.messages.lastOrNull() ?: return
         if (failed.role != MessageRole.ASSISTANT || failed.status != MessageStatus.FAILED) return
-        beginStream(repository.retry(sessionId, settingsStore.load(), failed.id))
+        beginStream(
+            repository.retry(sessionId, settingsStore.load(), search(), failed.id)
+        )
+    }
+
+    /**
+     * Explicitly enables/disables web search for this conversation
+     * (per-session permit; off by default).
+     */
+    fun setSearchEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setSearchEnabled(sessionId, enabled) }
     }
 
     /** Stops the in-flight reply; the partial answer is kept. */
@@ -100,8 +127,19 @@ constructor(
         streamJob?.cancel()
     }
 
+    /**
+     * The saved search settings when the user explicitly enabled web search
+     * for this conversation, otherwise null (off). Search is never implicit:
+     * the per-session toggle must be on and an endpoint must be configured.
+     */
+    private fun search(): SearchSettings? = if (_state.value.searchEnabled) {
+        settingsStore.loadSearch().takeIf { it.enabled }
+    } else {
+        null
+    }
+
     private fun beginStream(flow: Flow<ChatEvent>) {
-        _state.update { it.copy(generating = true, thinking = "", text = "", error = null) }
+        _state.update { it.copy(generating = true, thinking = "", text = "", error = null, searching = emptyList()) }
         streamJob = viewModelScope.launch {
             try {
                 flow.collect { event ->
@@ -109,8 +147,9 @@ constructor(
                         when (event) {
                             is ChatEvent.Token -> st.copy(text = st.text + event.text)
                             is ChatEvent.Thinking -> st.copy(thinking = st.thinking + event.text)
+                            is ChatEvent.SearchStarted -> st.copy(searching = st.searching + event.query)
                             is ChatEvent.Error -> st.copy(error = event.message)
-                            is ChatEvent.Done -> st
+                            ChatEvent.Done -> st
                         }
                     }
                 }
@@ -136,7 +175,9 @@ constructor(
                 // The error from an errored stream stays put (the failed
                 // bubble shows it); the streaming text is owned by the
                 // persisted message now.
-                _state.update { it.copy(generating = false, thinking = "", text = "") }
+                _state.update {
+                    it.copy(generating = false, thinking = "", text = "", searching = emptyList())
+                }
             }
         }
     }

@@ -2,14 +2,16 @@ package com.wbratley.llmchat.data.local
 
 import android.content.SharedPreferences
 import com.wbratley.llmchat.BuildConfig
+import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
 import com.wbratley.llmchat.domain.SettingsStore
 
 /**
  * [SettingsStore] backed by (encrypted) [SharedPreferences].
  *
- * Missing keys fall back to the build defaults (the LAN llama.cpp server),
- * so the app works on first launch without configuration.
+ * Missing keys fall back to the build defaults (the LAN llama.cpp server and
+ * the LAN SearXNG box), so the app works on first launch without
+ * configuration.
  */
 class EncryptedSettingsStore(private val prefs: SharedPreferences) : SettingsStore {
 
@@ -27,9 +29,33 @@ class EncryptedSettingsStore(private val prefs: SharedPreferences) : SettingsSto
             .apply()
     }
 
+    override fun loadSearch(): SearchSettings = SearchSettings(
+        endpoint = prefs.getString(KEY_SEARCH_URL, null) ?: BuildConfig.DEFAULT_SEARCH_URL,
+        maxResults = prefs.getInt(KEY_SEARCH_MAX, DEFAULT_SEARCH_MAX),
+        allowedDomains = domains(prefs.getString(KEY_SEARCH_ALLOW, null)),
+        blockedDomains = domains(prefs.getString(KEY_SEARCH_BLOCK, null))
+    )
+
+    override fun saveSearch(search: SearchSettings) {
+        prefs.edit()
+            .putString(KEY_SEARCH_URL, search.endpoint)
+            .putInt(KEY_SEARCH_MAX, search.maxResults)
+            .putString(KEY_SEARCH_ALLOW, search.allowedDomains.joinToString(","))
+            .putString(KEY_SEARCH_BLOCK, search.blockedDomains.joinToString(","))
+            .apply()
+    }
+
+    private fun domains(raw: String?): List<String> =
+        raw.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
     private companion object {
         const val KEY_URL = "server_url"
         const val KEY_MODEL = "model"
         const val KEY_API_KEY = "api_key"
+        const val KEY_SEARCH_URL = "search_url"
+        const val KEY_SEARCH_MAX = "search_max_results"
+        const val KEY_SEARCH_ALLOW = "search_allow_domains"
+        const val KEY_SEARCH_BLOCK = "search_block_domains"
+        const val DEFAULT_SEARCH_MAX = 5
     }
 }

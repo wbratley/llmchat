@@ -3,6 +3,7 @@ package com.wbratley.llmchat.ui.settings
 import com.wbratley.llmchat.domain.ChatApi
 import com.wbratley.llmchat.domain.ChatEvent
 import com.wbratley.llmchat.domain.ChatRequest
+import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
 import com.wbratley.llmchat.domain.SettingsStore
 import java.io.IOException
@@ -32,12 +33,20 @@ class SettingsViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private class FakeStore(var stored: ServerSettings? = null) : SettingsStore {
+    private class FakeStore(var stored: ServerSettings? = null, var storedSearch: SearchSettings? = null) :
+        SettingsStore {
         override fun load(): ServerSettings = stored
             ?: ServerSettings("http://default", "default-model", null)
 
         override fun save(settings: ServerSettings) {
             stored = settings
+        }
+
+        override fun loadSearch(): SearchSettings = storedSearch
+            ?: SearchSettings("http://search", 5, emptyList(), emptyList())
+
+        override fun saveSearch(search: SearchSettings) {
+            storedSearch = search
         }
     }
 
@@ -135,5 +144,23 @@ class SettingsViewModelTest {
         vm.save()
 
         assertNull((store as FakeStore).stored)
+    }
+
+    @Test
+    fun saveStoresSearchSettings() {
+        val store = FakeStore()
+        val vm = SettingsViewModel(store, FakeApi())
+        vm.onUrlChange("http://llama:8080")
+        vm.onSearchUrlChange("http://searxng:8888")
+        vm.onSearchMaxResultsChange("7")
+        vm.onSearchAllowDomainsChange("example.com, wikipedia.org")
+        vm.onSearchBlockDomainsChange("bad.example")
+        vm.save()
+
+        val search = (store as FakeStore).storedSearch!!
+        assertEquals("http://searxng:8888", search.endpoint)
+        assertEquals(7, search.maxResults)
+        assertEquals(listOf("example.com", "wikipedia.org"), search.allowedDomains)
+        assertEquals(listOf("bad.example"), search.blockedDomains)
     }
 }

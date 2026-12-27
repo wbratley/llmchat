@@ -28,7 +28,11 @@ data class SettingsState(
     val apiKey: String = "",
     /** Normalized URL is empty while the field is unusable. */
     val normalizedUrl: String? = null,
-    val test: TestState = TestState.Idle
+    val test: TestState = TestState.Idle,
+    val searchUrl: String = "",
+    val searchMaxResults: String = "5",
+    val searchAllowDomains: String = "",
+    val searchBlockDomains: String = ""
 )
 
 @HiltViewModel
@@ -40,12 +44,17 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
 
     init {
         val saved = settingsStore.load()
+        val savedSearch = settingsStore.loadSearch()
         _state.update {
             it.copy(
                 url = saved.serverUrl,
                 model = saved.model,
                 apiKey = saved.apiKey.orEmpty(),
-                normalizedUrl = ServerSettings.normalizeUrl(saved.serverUrl)
+                normalizedUrl = ServerSettings.normalizeUrl(saved.serverUrl),
+                searchUrl = savedSearch.endpoint,
+                searchMaxResults = savedSearch.maxResults.toString(),
+                searchAllowDomains = savedSearch.allowedDomains.joinToString(", "),
+                searchBlockDomains = savedSearch.blockedDomains.joinToString(", ")
             )
         }
     }
@@ -62,6 +71,22 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
 
     fun onApiKeyChange(apiKey: String) {
         _state.update { it.copy(apiKey = apiKey) }
+    }
+
+    fun onSearchUrlChange(searchUrl: String) {
+        _state.update { it.copy(searchUrl = searchUrl) }
+    }
+
+    fun onSearchMaxResultsChange(searchMaxResults: String) {
+        _state.update { it.copy(searchMaxResults = searchMaxResults) }
+    }
+
+    fun onSearchAllowDomainsChange(searchAllowDomains: String) {
+        _state.update { it.copy(searchAllowDomains = searchAllowDomains) }
+    }
+
+    fun onSearchBlockDomainsChange(searchBlockDomains: String) {
+        _state.update { it.copy(searchBlockDomains = searchBlockDomains) }
     }
 
     fun testConnection() {
@@ -90,7 +115,17 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         val s = _state.value
         val url = ServerSettings.normalizeUrl(s.url) ?: return
         settingsStore.save(ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() }))
+        settingsStore.saveSearch(
+            com.wbratley.llmchat.domain.SearchSettings(
+                endpoint = s.searchUrl.trim(),
+                maxResults = s.searchMaxResults.trim().toIntOrNull()?.coerceIn(1, 20) ?: 5,
+                allowedDomains = splitDomains(s.searchAllowDomains),
+                blockedDomains = splitDomains(s.searchBlockDomains)
+            )
+        )
     }
+
+    private fun splitDomains(raw: String): List<String> = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
     companion object {
         fun create(settingsStore: SettingsStore, chatApi: ChatApi): ViewModelProvider.Factory =

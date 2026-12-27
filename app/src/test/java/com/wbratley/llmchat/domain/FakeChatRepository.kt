@@ -21,6 +21,9 @@ class FakeChatRepository : ChatRepository {
     val deletedSessionIds = mutableListOf<Long>()
     val sendSettings = mutableListOf<ServerSettings>()
     val retrySettings = mutableListOf<ServerSettings>()
+    val sendSearch = mutableListOf<SearchSettings?>()
+    val retrySearch = mutableListOf<SearchSettings?>()
+    val searchEnabledCalls = mutableListOf<Pair<Long, Boolean>>()
 
     /** Backing store for [messages]. */
     val messagesFlow = MutableStateFlow<List<ChatMessage>>(emptyList())
@@ -38,8 +41,18 @@ class FakeChatRepository : ChatRepository {
         deletedSessionIds += sessionId
     }
 
-    override fun send(sessionId: Long, settings: ServerSettings, parts: List<ContentPart>): Flow<ChatEvent> = flow {
+    override suspend fun setSearchEnabled(sessionId: Long, enabled: Boolean) {
+        searchEnabledCalls += sessionId to enabled
+    }
+
+    override fun send(
+        sessionId: Long,
+        settings: ServerSettings,
+        search: SearchSettings?,
+        parts: List<ContentPart>
+    ): Flow<ChatEvent> = flow {
         sendSettings += settings
+        sendSearch += search
         userMessagesSent += parts
         script.forEach { emit(it) }
         if (hangAfterScript) {
@@ -47,12 +60,31 @@ class FakeChatRepository : ChatRepository {
         }
     }
 
-    override fun retry(sessionId: Long, settings: ServerSettings, failedMessageId: Long): Flow<ChatEvent> = flow {
+    override fun retry(
+        sessionId: Long,
+        settings: ServerSettings,
+        search: SearchSettings?,
+        failedMessageId: Long
+    ): Flow<ChatEvent> = flow {
         retrySettings += settings
+        retrySearch += search
         retriedFailedIds += failedMessageId
         script.forEach { emit(it) }
         if (hangAfterScript) {
             awaitCancellation()
         }
+    }
+}
+
+/** Scripted [WebSearcher] for repository tests. */
+class FakeWebSearcher : WebSearcher {
+    var results: List<SearchResult> = emptyList()
+    var shouldThrow: Throwable? = null
+    val calls = mutableListOf<Triple<String, String, Int>>()
+
+    override suspend fun search(endpoint: String, query: String, maxResults: Int): List<SearchResult> {
+        calls += Triple(endpoint, query, maxResults)
+        shouldThrow?.let { throw it }
+        return results
     }
 }

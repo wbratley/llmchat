@@ -5,6 +5,12 @@ plugins {
     id("com.google.devtools.ksp")
     id("com.google.dagger.hilt.android")
     id("org.jlleitschuh.gradle.ktlint")
+    id("androidx.room")
+}
+
+// Room auto-migrations: export + validate schemas against the entities.
+room {
+    schemaDirectory("$projectDir/schemas")
 }
 
 ktlint {
@@ -35,6 +41,11 @@ android {
             "String",
             "DEFAULT_MODEL",
             "\"unsloth/Qwen3.8-27B-GGUF:UD-IQ3_XXS\""
+        )
+        buildConfigField(
+            "String",
+            "DEFAULT_SEARCH_URL",
+            "\"http://192.168.8.184:8888\""
         )
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

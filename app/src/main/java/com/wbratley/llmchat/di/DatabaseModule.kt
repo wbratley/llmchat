@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import com.wbratley.llmchat.data.local.ChatDatabase
 import com.wbratley.llmchat.data.local.MessageDao
+import com.wbratley.llmchat.data.local.SearchEventDao
 import com.wbratley.llmchat.data.local.SessionDao
 import com.wbratley.llmchat.domain.WallClock
 import dagger.Module
@@ -28,6 +29,9 @@ object DatabaseModule {
 
     @Provides
     fun provideMessageDao(db: ChatDatabase): MessageDao = db.messages()
+
+    @Provides
+    fun provideSearchEventDao(db: ChatDatabase): SearchEventDao = db.searchEvents()
 
     @Provides
     @Singleton

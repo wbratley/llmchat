@@ -16,6 +16,9 @@ interface SessionDao {
     @Query("UPDATE sessions SET lastMessageAt = :lastMessageAt WHERE id = :id")
     suspend fun touch(id: Long, lastMessageAt: Long)
 
+    @Query("UPDATE sessions SET searchEnabled = :enabled WHERE id = :id")
+    suspend fun setSearchEnabled(id: Long, enabled: Boolean)
+
     @Query("UPDATE sessions SET title = :title WHERE id = :id AND (title IS NULL OR title = '')")
     suspend fun setTitleIfBlank(id: Long, title: String)
 

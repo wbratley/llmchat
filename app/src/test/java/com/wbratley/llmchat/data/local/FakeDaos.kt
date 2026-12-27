@@ -43,9 +43,38 @@ class FakeSessionDao : SessionDao {
         }
     }
 
+    override suspend fun setSearchEnabled(id: Long, enabled: Boolean) {
+        checkNotCancelled()
+        val i = sessions.indexOfFirst { it.id == id }
+        if (i >= 0) {
+            sessions[i] = sessions[i].copy(searchEnabled = enabled)
+        }
+    }
+
     override suspend fun delete(id: Long) {
         checkNotCancelled()
         sessions.removeAll { it.id == id }
+    }
+}
+
+/** In-memory [SearchEventDao] for JVM tests. */
+class FakeSearchEventDao : SearchEventDao {
+    val events = mutableListOf<SearchEventEntity>()
+    private var nextId = 1L
+
+    override suspend fun insert(event: SearchEventEntity): Long {
+        checkNotCancelled()
+        val id = nextId++
+        events += event.copy(id = id)
+        return id
+    }
+
+    override fun observeBySession(sessionId: Long): Flow<List<SearchEventEntity>> =
+        flowOf(events.filter { it.sessionId == sessionId }.toList())
+
+    override suspend fun deleteBySession(sessionId: Long) {
+        checkNotCancelled()
+        events.removeAll { it.sessionId == sessionId }
     }
 }
 

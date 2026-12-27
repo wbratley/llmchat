@@ -141,6 +141,66 @@ README accurate.
 
 **DoD:** app installable via Obtainium on the phone; README documents it.
 
+## T11 — Controlled web search (per-session, logged, no flood gates)
+
+The model may do web searches, but only through a controlled channel the
+user explicitly enables per conversation. Architecture: the app talks only
+to the LAN SearXNG box (`/search?format=json`); the model's only network
+effect is a query string. Search is OFF by default and OFF unless the user
+toggles it on in the conversation (confirm dialog).
+
+- [x] `domain.SearchSettings` (endpoint, maxResults, allow/block domains) in
+      EncryptedSettingsStore; settings screen fields
+- [x] `domain.SearchBlockDetector`: pure streaming state machine that splits
+      model output into visible text + fenced ```search JSON calls;
+      malformed/unclosed fence → failed message
+- [x] `domain.WebSearcher` interface + `data.remote.SearxngWebSearcher`
+      (OkHttp GET, JSON results, size/time caps)
+- [x] `domain.SearchPolicy`: domain allow/block filtering (suffix match);
+      results stripped of disallowed domains BEFORE reaching the model
+- [x] `search_events` Room table (session, message, ts, query, status,
+      results) + DAO; events attached to `ChatMessage`, rendered as
+      expandable chips (query + result domains) under the assistant bubble
+- [x] Repository streaming loop: on search call → cancel current stream,
+      run search (persist event), re-invoke model with results as a
+      user-role message; caps: 3 searches/turn; follow-up transcript
+      accumulates so multi-search turns work
+- [x] Per-session toggle: `sessions.searchEnabled` (default false),
+      TopAppBar toggle in chat with confirm dialog; `ChatEvent.SearchStarted`
+      surfaced in the streaming bubble
+- [x] Tests: detector (split across chunks, malformed, nested), policy,
+      SearxngWebSearcher (MockWebServer), repository search loop (fake
+      searcher: happy, failure, cap, malformed), viewmodel toggle
+      (incl. per-session gate: search settings passed only when the
+      session toggle is on)
+
+**DoD:** with search ON, a question requiring the web produces an answer
+citing a URL; `search_events` row + UI chip visible; with search OFF the
+same question gets no search; stop mid-search keeps the partial answer;
+no code path in the app can reach any host other than the configured
+llama + searxng endpoints.
+
+**Ops:** SearXNG at /home/ice52/searxng (venv, run.sh/stop.sh, log in
+searxng.log); provider = bing (DDG/mojeek IP-blocked, startpage CAPTCHA —
+see README-llmchat.md).
+
+**On-device bugs found & fixed during E2E (2026-12-27):**
+
+1. `callbackFlow` block returned while the channel was still open (persistence
+   ran on an async write scope that closed it later) → kotlinx.coroutines
+   throws `IllegalStateException('awaitClose …')` after every normal turn,
+   silently swallowed by the ViewModel. Fixed: `close()` is called at the
+   end of the block (finally), before it returns. Regression test runs the
+   flow with a real async write dispatcher.
+2. `OkHttpChatApi` did socket I/O (`response.close()`, error-body read) on
+   the collector's thread (main) → `NetworkOnMainThreadException` right
+   after the model's fence, killing the search loop (looked like "model
+   didn't search"). Fixed: all socket I/O in `withContext(Dispatchers.IO)`;
+   on cancellation `invokeOnClose { call.cancel() }` releases the call.
+3. Per-session permit was UI/persistence only: `ChatViewModel.search()`
+   now returns null unless the session toggle is on, so the repository never
+   injects the search protocol for a search-off conversation.
+
 ---
 
 ### Dependencies
@@ -149,6 +209,7 @@ README accurate.
 T1 → T2 → T3 ─┐
               ├→ T5 → T6 → T7 ─┐
               └→ T4 ───────────┘        ├→ T9 → T10
-                                        └→ T8
+                                        ├→ T8
+                                        └→ T11 (after T6)
 ```
-(T3/T4 parallelizable; T7/T8 parallelizable after T6.)
+(T3/T4 parallelizable; T7/T8/T11 parallelizable after T6.)

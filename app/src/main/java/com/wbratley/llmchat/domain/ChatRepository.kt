@@ -22,8 +22,15 @@ interface ChatRepository {
      * The user message is persisted immediately; the assistant message is
      * persisted when the stream finishes (Done), fails (Error), or is
      * cancelled (partial answer is kept).
+     *
+     * [search] enables web search for this turn (null = off, the default).
      */
-    fun send(sessionId: Long, settings: ServerSettings, parts: List<ContentPart>): Flow<ChatEvent>
+    fun send(
+        sessionId: Long,
+        settings: ServerSettings,
+        search: SearchSettings?,
+        parts: List<ContentPart>
+    ): Flow<ChatEvent>
 
     /**
      * Re-streams the assistant reply for the existing conversation history
@@ -32,8 +39,21 @@ interface ChatRepository {
      * [failedMessageId] must be the id of a FAILED assistant message in
      * [sessionId]; it is removed before the new reply is streamed. No user
      * message is inserted.
+     *
+     * [search] enables web search for this turn (null = off, the default).
      */
-    fun retry(sessionId: Long, settings: ServerSettings, failedMessageId: Long): Flow<ChatEvent>
+    fun retry(
+        sessionId: Long,
+        settings: ServerSettings,
+        search: SearchSettings?,
+        failedMessageId: Long
+    ): Flow<ChatEvent>
+
+    /**
+     * Explicitly enables/disables web search for [sessionId] (per-session
+     * permit; off by default).
+     */
+    suspend fun setSearchEnabled(sessionId: Long, enabled: Boolean)
 
     /** Deletes a conversation and all of its messages. */
     suspend fun deleteSession(sessionId: Long)

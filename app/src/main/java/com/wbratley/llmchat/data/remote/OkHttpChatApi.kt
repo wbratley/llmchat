@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -52,9 +53,9 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
         }
 
         if (!response.isSuccessful) {
-            val detail = readErrorDetail(response)
+            val detail = withContext(Dispatchers.IO) { readErrorDetail(response) }
             send(ChatEvent.Error("HTTP ${response.code}: $detail"))
-            response.close()
+            withContext(Dispatchers.IO) { response.close() }
             close()
             return@callbackFlow
         }
@@ -62,7 +63,7 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
         val source = response.body?.source()
         if (source == null) {
             send(ChatEvent.Error("Empty response from server"))
-            response.close()
+            withContext(Dispatchers.IO) { response.close() }
             close()
             return@callbackFlow
         }
@@ -94,7 +95,13 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
         } catch (e: IOException) {
             send(ChatEvent.Error("Connection lost: ${e::class.simpleName}: ${e.message}"))
         } finally {
-            response.close()
+            // Socket I/O must not run on the collector's thread (the main
+            // thread, where Android forbids network work). On cancellation the
+            // withContext throws immediately and [call.cancel] (invokeOnClose)
+            // releases the connection instead.
+            if (coroutineContext.isActive) {
+                withContext(Dispatchers.IO) { response.close() }
+            }
             close()
         }
     }

@@ -46,7 +46,9 @@ data class ChatMessage(
     /** Model reasoning/thinking text, if the server streamed one. */
     val reasoning: String?,
     val createdAt: Long,
-    val status: MessageStatus = MessageStatus.OK
+    val status: MessageStatus = MessageStatus.OK,
+    /** Web searches the model issued for this message (assistant only). */
+    val searchEvents: List<SearchEvent> = emptyList()
 )
 
 /** A conversation between the user and the model. */
@@ -55,5 +57,10 @@ data class ChatSession(
     /** Null/empty until the first user message titles it. */
     val title: String?,
     val createdAt: Long,
-    val lastMessageAt: Long
+    val lastMessageAt: Long,
+    /**
+     * Web search explicitly enabled for this conversation (off by default;
+     * the chat screen toggles it with a confirm dialog).
+     */
+    val searchEnabled: Boolean = false
 )

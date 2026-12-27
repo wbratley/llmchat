@@ -9,18 +9,19 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
 /**
- * Scripted [ChatApi]: emits [script] in order; if [hangAfterScript] is set,
- * the stream stays open after the script (to test cancellation).
+ * Scripted [ChatApi]: [scripts] holds one event list per stream call (the
+ * search loop makes several calls per turn); if no script matches the call
+ * index, the last script repeats. With [hangAfterScript] the stream stays
+ * open after its script (to test cancellation).
  */
 class FakeChatApi : ChatApi {
-    val script = mutableListOf<ChatEvent>()
+    val scripts = mutableListOf<List<ChatEvent>>()
     var hangAfterScript = false
     val requests = mutableListOf<ChatRequest>()
-    var lastSettings: ServerSettings? = null
 
     override fun stream(settings: ServerSettings, request: ChatRequest): Flow<ChatEvent> = flow {
-        lastSettings = settings
         requests += request
+        val script = scripts.getOrElse(requests.size - 1) { scripts.lastOrNull() ?: emptyList() }
         script.forEach { emit(it) }
         if (hangAfterScript) {
             awaitCancellation()

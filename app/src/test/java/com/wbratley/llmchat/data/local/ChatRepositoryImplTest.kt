@@ -4,10 +4,14 @@ import com.wbratley.llmchat.domain.ChatEvent
 import com.wbratley.llmchat.domain.ChatMessage
 import com.wbratley.llmchat.domain.ChatSession
 import com.wbratley.llmchat.domain.ContentPart
+import com.wbratley.llmchat.domain.FakeWebSearcher
 import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.MessageStatus
+import com.wbratley.llmchat.domain.SearchResult
+import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
 import com.wbratley.llmchat.domain.WallClock
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -27,13 +31,25 @@ private fun String.toTextPart(): String = com.wbratley.llmchat.data.local.json
     .filterIsInstance<ContentPart.Text>()
     .joinToString("") { it.text }
 
+/** One fenced ```search block, split across several chunks. */
+private val fenceScript: List<ChatEvent> = listOf(
+    ChatEvent.Token("Let me check. "),
+    ChatEvent.Token("```search\n"),
+    ChatEvent.Token("{\n\"query\": \"solar power cost\",\n\"max_results\": 3\n}\n"),
+    ChatEvent.Token("```"),
+    ChatEvent.Done
+)
+
 class ChatRepositoryImplTest {
 
     private val sessionDao = FakeSessionDao()
     private val messageDao = FakeMessageDao()
+    private val searchEventDao = FakeSearchEventDao()
     private val api = FakeChatApi()
+    private val searcher = FakeWebSearcher()
     private val clock: WallClock = WallClock { 1000L }
     private val settings = ServerSettings("http://test", "model-a", null)
+    private val searchOn = SearchSettings("http://search", 5, emptyList(), emptyList())
 
     private lateinit var repo: ChatRepositoryImpl
 
@@ -44,7 +60,9 @@ class ChatRepositoryImplTest {
         repo = ChatRepositoryImpl(
             sessionDao,
             messageDao,
+            searchEventDao,
             api,
+            searcher,
             clock,
             writeDispatcher = Dispatchers.Unconfined
         )
@@ -58,11 +76,12 @@ class ChatRepositoryImplTest {
         val session = sessionDao.sessions.single()
         assertEquals(null, session.title)
         assertEquals(1000L, session.createdAt)
+        assertEquals(false, session.searchEnabled)
     }
 
     @Test
     fun send_persistsUserMessageThenAssistantMessage() = runTest {
-        api.script += listOf(
+        api.scripts += listOf(
             ChatEvent.Thinking("hmm"),
             ChatEvent.Token("Hel"),
             ChatEvent.Token("lo"),
@@ -71,7 +90,7 @@ class ChatRepositoryImplTest {
 
         val events = mutableListOf<ChatEvent>()
         launch {
-            repo.send(1L, settings, listOf(ContentPart.Text("hi"))).collect { events += it }
+            repo.send(1L, settings, null, listOf(ContentPart.Text("hi"))).collect { events += it }
         }
         advanceUntilIdle()
 
@@ -99,12 +118,46 @@ class ChatRepositoryImplTest {
     }
 
     @Test
+    fun send_completesCleanly_withAsyncWriteScope() = runTest {
+        // Regression: the block must close the channel before it returns. If it
+        // returns with the channel still open, callbackFlow throws
+        // IllegalStateException after completion, which on-device was swallowed
+        // by the ViewModel and surfaced as a spurious error after every turn.
+        val asyncRepo = ChatRepositoryImpl(
+            sessionDao,
+            messageDao,
+            searchEventDao,
+            api,
+            searcher,
+            clock,
+            writeDispatcher = Dispatchers.IO
+        )
+        api.scripts += listOf(ChatEvent.Token("hi"), ChatEvent.Done)
+
+        val events = mutableListOf<ChatEvent>()
+        asyncRepo.send(1L, settings, null, listOf(ContentPart.Text("q"))).collect { events += it }
+
+        // Persistence runs on the real IO pool; await it (bounded).
+        val deadline = System.currentTimeMillis() + 5_000
+        while (messageDao.inserted.size < 2 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+
+        assertEquals(
+            listOf<ChatEvent>(ChatEvent.Token("hi"), ChatEvent.Done),
+            events
+        )
+        assertEquals(2, messageDao.inserted.size)
+        assertEquals("OK", messageDao.inserted[1].status)
+    }
+
+    @Test
     fun send_marksAssistantFailed_onError() = runTest {
-        api.script += ChatEvent.Error("server exploded")
+        api.scripts += listOf(ChatEvent.Error("server exploded"))
 
         val events = mutableListOf<ChatEvent>()
         launch {
-            repo.send(2L, settings, listOf(ContentPart.Text("go"))).collect { events += it }
+            repo.send(2L, settings, null, listOf(ContentPart.Text("go"))).collect { events += it }
         }
         advanceUntilIdle()
 
@@ -117,14 +170,14 @@ class ChatRepositoryImplTest {
 
     @Test
     fun send_titlesSessionFromFirstUserText() = runTest {
-        sessionDao.sessions += SessionEntity(3L, null, 1L, 1L)
-        api.script += ChatEvent.Token("ok")
-        api.script += ChatEvent.Done
+        sessionDao.sessions += SessionEntity(3L, null, 1L, 1L, searchEnabled = false)
+        api.scripts += listOf(ChatEvent.Token("ok"), ChatEvent.Done)
 
         launch {
             repo.send(
                 3L,
                 settings,
+                null,
                 listOf(
                     ContentPart.Text("This is a rather long first user message that goes on and on")
                 )
@@ -138,12 +191,12 @@ class ChatRepositoryImplTest {
 
     @Test
     fun send_cancellation_keepsPartialAnswer() = runTest {
-        api.script += ChatEvent.Token("partial")
+        api.scripts += listOf(ChatEvent.Token("partial"))
         api.hangAfterScript = true
 
         val events = mutableListOf<ChatEvent>()
         val job = launch {
-            repo.send(4L, settings, listOf(ContentPart.Text("q"))).collect { events += it }
+            repo.send(4L, settings, null, listOf(ContentPart.Text("q"))).collect { events += it }
         }
         advanceUntilIdle()
         assertEquals(listOf<ChatEvent>(ChatEvent.Token("partial")), events)
@@ -176,6 +229,7 @@ class ChatRepositoryImplTest {
             repo.send(
                 5L,
                 ServerSettings("http://test", "the-model", null),
+                null,
                 listOf(ContentPart.Text("second"))
             ).collect { }
         }
@@ -199,12 +253,11 @@ class ChatRepositoryImplTest {
         messageDao.inserted += user
         messageDao.inserted += failed
 
-        api.script += ChatEvent.Token("retry-ok")
-        api.script += ChatEvent.Done
+        api.scripts += listOf(ChatEvent.Token("retry-ok"), ChatEvent.Done)
 
         val events = mutableListOf<ChatEvent>()
         launch {
-            repo.retry(6L, settings, failed.id).collect { events += it }
+            repo.retry(6L, settings, null, failed.id).collect { events += it }
         }
         advanceUntilIdle()
 
@@ -229,7 +282,7 @@ class ChatRepositoryImplTest {
 
     @Test
     fun sessions_and_messages_mapEntities() = runTest {
-        val sessionEntity = SessionEntity(1, "t", 1, 2)
+        val sessionEntity = SessionEntity(1, "t", 1, 2, searchEnabled = false)
         sessionDao.sessions += sessionEntity
         val messageEntity = MessageEntity(2, 1L, "ASSISTANT", "[]", null, 3, "OK")
         messageDao.inserted += messageEntity
@@ -246,12 +299,198 @@ class ChatRepositoryImplTest {
 
     @Test
     fun deleteSession_removesMessagesAndSession() = runTest {
-        sessionDao.sessions += SessionEntity(9L, "t", 1, 2)
+        sessionDao.sessions += SessionEntity(9L, "t", 1, 2, searchEnabled = false)
         messageDao.inserted += MessageEntity(1L, 9L, "USER", "[]", null, 1L, "OK")
+        searchEventDao.events += SearchEventEntity(1L, 9L, 1L, 1L, "q", "OK", "[]")
 
         repo.deleteSession(9L)
 
         assertTrue(sessionDao.sessions.isEmpty())
         assertTrue(messageDao.inserted.isEmpty())
+        assertTrue(searchEventDao.events.isEmpty())
+    }
+
+    @Test
+    fun setSearchEnabled_updatesSession() = runTest {
+        val id = repo.createSession()
+        repo.setSearchEnabled(id, true)
+        assertEquals(true, sessionDao.sessions.single().searchEnabled)
+    }
+
+    // --- web search loop -----------------------------------------------------
+
+    @Test
+    fun send_searchCall_runsSearchPersistsEventAndReinvokesModel() = runTest {
+        searcher.results = listOf(
+            SearchResult("Solar 101", "https://example.com/a", "Panel prices dropped 90% in a decade."),
+            SearchResult("Cost per kWh", "https://example.org/b", "LCOE by country.")
+        )
+        api.scripts += fenceScript
+        api.scripts += listOf(ChatEvent.Token("Panels now cost about $0.03/kWh."), ChatEvent.Done)
+
+        val events = mutableListOf<ChatEvent>()
+        launch {
+            repo.send(1L, settings, searchOn, listOf(ContentPart.Text("How much is solar?"))).collect { events += it }
+        }
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(
+                ChatEvent.Token("Let me check. "),
+                ChatEvent.SearchStarted("solar power cost"),
+                ChatEvent.Token("Panels now cost about $0.03/kWh."),
+                ChatEvent.Done
+            ),
+            events
+        )
+
+        // The search went to the configured endpoint only.
+        assertEquals(1, searcher.calls.size)
+        assertEquals("http://search", searcher.calls.single().first)
+        assertEquals("solar power cost", searcher.calls.single().second)
+        assertEquals(3, searcher.calls.single().third) // the model's max_results
+
+        // Logged, attached to the persisted reply.
+        val event = searchEventDao.events.single()
+        assertEquals("solar power cost", event.query)
+        assertEquals("OK", event.status)
+        assertEquals(2L, event.messageId)
+        assertTrue(event.resultsJson.contains("https://example.com/a"))
+
+        val assistant = messageDao.inserted[1]
+        assertEquals("OK", assistant.status)
+        assertEquals("Let me check. Panels now cost about $0.03/kWh.", assistant.partsJson.toTextPart())
+
+        // The model was re-invoked with the protocol, its own text, the
+        // original question, and the results.
+        val first = api.requests[0]
+        assertEquals(MessageRole.SYSTEM, first.messages.first().role)
+        val second = api.requests[1]
+        assertEquals(4, second.messages.size)
+        assertEquals(MessageRole.SYSTEM, second.messages[0].role)
+        assertEquals(MessageRole.USER, second.messages[1].role)
+        assertEquals(MessageRole.ASSISTANT, second.messages[2].role)
+        assertEquals(MessageRole.USER, second.messages[3].role)
+        val resultsText = second.messages[3].parts.filterIsInstance<ContentPart.Text>().single().text
+        assertTrue(resultsText.contains("https://example.com/a"))
+        assertTrue(resultsText.contains("Panel prices dropped 90% in a decade."))
+    }
+
+    @Test
+    fun send_searchCallWithoutPermit_fails() = runTest {
+        api.scripts += fenceScript
+
+        val events = mutableListOf<ChatEvent>()
+        launch {
+            repo.send(1L, settings, null, listOf(ContentPart.Text("hi"))).collect { events += it }
+        }
+        advanceUntilIdle()
+
+        assertTrue(events.contains(ChatEvent.Error("Web search is not available")))
+        assertTrue(events.contains(ChatEvent.SearchStarted("solar power cost")))
+        assertTrue(searcher.calls.isEmpty())
+        val assistant = messageDao.inserted[1]
+        assertEquals("FAILED", assistant.status)
+    }
+
+    @Test
+    fun send_searchCap_stopsAfterThree() = runTest {
+        api.scripts += fenceScript
+        api.scripts += fenceScript
+        api.scripts += fenceScript
+        api.scripts += fenceScript
+
+        val events = mutableListOf<ChatEvent>()
+        launch {
+            repo.send(1L, settings, searchOn, listOf(ContentPart.Text("hi"))).collect { events += it }
+        }
+        advanceUntilIdle()
+
+        assertEquals(3, searcher.calls.size)
+        assertEquals(3, searchEventDao.events.size)
+        assertTrue(events.contains(ChatEvent.Error("Web search limit reached for this reply")))
+        val assistant = messageDao.inserted[1]
+        assertEquals("FAILED", assistant.status)
+    }
+
+    @Test
+    fun send_searcherFailure_logsFailedEventAndFailsMessage() = runTest {
+        searcher.shouldThrow = IOException("503")
+        api.scripts += fenceScript
+
+        val events = mutableListOf<ChatEvent>()
+        launch {
+            repo.send(1L, settings, searchOn, listOf(ContentPart.Text("hi"))).collect { events += it }
+        }
+        advanceUntilIdle()
+
+        val event = searchEventDao.events.single()
+        assertEquals("solar power cost", event.query)
+        assertEquals("FAILED", event.status)
+        assertTrue(events.any { it is ChatEvent.Error && it.message.startsWith("Web search failed") })
+        val assistant = messageDao.inserted[1]
+        assertEquals("FAILED", assistant.status)
+    }
+
+    @Test
+    fun send_malformedSearchBlock_failsMessage() = runTest {
+        api.scripts += listOf(
+            ChatEvent.Token("```search\n"),
+            ChatEvent.Token("this is not json at all"),
+            ChatEvent.Done
+        )
+
+        val events = mutableListOf<ChatEvent>()
+        launch {
+            repo.send(1L, settings, searchOn, listOf(ContentPart.Text("hi"))).collect { events += it }
+        }
+        advanceUntilIdle()
+
+        assertTrue(events.contains(ChatEvent.Error("Malformed search call from the model")))
+        val assistant = messageDao.inserted[1]
+        assertEquals("FAILED", assistant.status)
+    }
+
+    @Test
+    fun send_searchResultsFilteredByBlockedDomain() = runTest {
+        searcher.results = listOf(
+            SearchResult("Bad", "https://evil.example/x", "blocked"),
+            SearchResult("Good", "https://ok.example/y", "fine")
+        )
+        val blocked = SearchSettings("http://search", 5, emptyList(), listOf("evil.example"))
+        api.scripts += fenceScript
+        api.scripts += listOf(ChatEvent.Token("ok"), ChatEvent.Done)
+
+        launch {
+            repo.send(1L, settings, blocked, listOf(ContentPart.Text("hi"))).collect { }
+        }
+        advanceUntilIdle()
+
+        val event = searchEventDao.events.single()
+        assertTrue(event.resultsJson.contains("https://ok.example/y"))
+        assertTrue(!event.resultsJson.contains("evil.example"))
+
+        val second = api.requests[1]
+        val resultsText = second.messages.last().parts.filterIsInstance<ContentPart.Text>().single().text
+        assertTrue(resultsText.contains("https://ok.example/y"))
+        assertTrue(!resultsText.contains("evil.example"))
+    }
+
+    @Test
+    fun send_searchEventsAppearOnMessageFlow() = runTest {
+        searcher.results = listOf(SearchResult("A", "https://example.com/a", "s"))
+        api.scripts += fenceScript
+        api.scripts += listOf(ChatEvent.Token("done"), ChatEvent.Done)
+
+        launch {
+            repo.send(1L, settings, searchOn, listOf(ContentPart.Text("hi"))).collect { }
+        }
+        advanceUntilIdle()
+
+        val messages = repo.messages(1L).first()
+        val assistant = messages.filter { it.role == MessageRole.ASSISTANT }.single()
+        assertEquals(1, assistant.searchEvents.size)
+        assertEquals("solar power cost", assistant.searchEvents.single().query)
+        assertEquals(MessageStatus.OK, assistant.searchEvents.single().status)
     }
 }

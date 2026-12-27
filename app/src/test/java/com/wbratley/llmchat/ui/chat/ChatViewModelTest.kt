@@ -9,6 +9,7 @@ import com.wbratley.llmchat.domain.FakeChatRepository
 import com.wbratley.llmchat.domain.FakeSettingsStore
 import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.MessageStatus
+import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -229,5 +230,55 @@ class ChatViewModelTest {
         vm.send()
 
         assertEquals(listOf(settings), repository.sendSettings)
+    }
+
+    @Test
+    fun send_searchOffByDefault_passesNullEvenWithEndpointConfigured() = runTest {
+        val vm = viewModel()
+        repository.script += ChatEvent.Done
+
+        vm.onDraftChange("q")
+        vm.send()
+
+        // Search is never implicit: per-session permit is off by default.
+        assertEquals(listOf<SearchSettings?>(null), repository.sendSearch)
+    }
+
+    @Test
+    fun send_searchEnabledForSession_passesSearchSettings() = runTest {
+        repository.sessionsFlow.value = listOf(
+            ChatSession(7L, "My chat", 1L, 2L, searchEnabled = true)
+        )
+        val vm = viewModel()
+        repository.script += ChatEvent.Done
+
+        vm.onDraftChange("q")
+        vm.send()
+
+        assertEquals(listOf(settingsStore.savedSearch), repository.sendSearch)
+    }
+
+    @Test
+    fun retry_searchOffByDefault_passesNull() = runTest {
+        val vm = viewModel()
+        repository.messagesFlow.value = listOf(
+            userMessage(1L, "hello?"),
+            assistantMessage(2L, "", MessageStatus.FAILED)
+        )
+        repository.script += ChatEvent.Done
+
+        vm.retryLast()
+
+        assertEquals(listOf<SearchSettings?>(null), repository.retrySearch)
+    }
+
+    @Test
+    fun setSearchEnabled_forwardsToRepository() = runTest {
+        val vm = viewModel()
+
+        vm.setSearchEnabled(true)
+        vm.setSearchEnabled(false)
+
+        assertEquals(listOf(7L to true, 7L to false), repository.searchEnabledCalls)
     }
 }

@@ -74,6 +74,49 @@ fun settingsScreen(viewModel: SettingsViewModel = hiltViewModel(), onBack: () ->
                 modifier = Modifier.fillMaxWidth()
             )
 
+            Text(
+                text = "Web search",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
+            )
+            Text(
+                text = "Leave the URL empty to disable web search everywhere. " +
+                    "Per-conversation, enable it from the chat screen's search icon; " +
+                    "every search is logged under its reply.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            OutlinedTextField(
+                value = state.searchUrl,
+                onValueChange = viewModel::onSearchUrlChange,
+                label = { Text("SearXNG URL (empty = search off)") },
+                placeholder = { Text("http://192.168.8.184:8888") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = state.searchMaxResults,
+                onValueChange = viewModel::onSearchMaxResultsChange,
+                label = { Text("Max results per search") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = state.searchAllowDomains,
+                onValueChange = viewModel::onSearchAllowDomainsChange,
+                label = { Text("Allowed domains (comma-separated, empty = all)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = state.searchBlockDomains,
+                onValueChange = viewModel::onSearchBlockDomainsChange,
+                label = { Text("Blocked domains (comma-separated)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
             Button(
                 onClick = viewModel::testConnection,
                 enabled = state.test !is TestState.Testing,

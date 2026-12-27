@@ -1,7 +1,9 @@
 package com.wbratley.llmchat.di
 
 import com.wbratley.llmchat.data.remote.OkHttpChatApi
+import com.wbratley.llmchat.data.remote.SearxngWebSearcher
 import com.wbratley.llmchat.domain.ChatApi
+import com.wbratley.llmchat.domain.WebSearcher
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -26,4 +28,12 @@ object NetworkModule {
     @Provides
     @Singleton
     fun provideChatApi(client: OkHttpClient): ChatApi = OkHttpChatApi(client)
+
+    /**
+     * Web search goes to the SearXNG endpoint only (never arbitrary hosts);
+     * the endpoint itself is a setting, read per turn.
+     */
+    @Provides
+    @Singleton
+    fun provideWebSearcher(client: OkHttpClient): WebSearcher = SearxngWebSearcher(client)
 }

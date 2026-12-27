@@ -23,7 +23,9 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,11 +64,44 @@ fun chatScreen(viewModel: ChatViewModel = hiltViewModel(), onBack: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val messages = visibleMessages(state)
 
+    // null = closed; true = enabling; false = disabling (confirm both ways).
+    var pendingSearchToggle by remember { mutableStateOf<Boolean?>(null) }
+
     val listState = rememberLazyListState()
     LaunchedEffect(state.text, messages) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.size - 1)
         }
+    }
+
+    if (pendingSearchToggle != null) {
+        AlertDialog(
+            onDismissRequest = { pendingSearchToggle = null },
+            title = { Text(if (pendingSearchToggle == true) "Enable web search?" else "Disable web search?") },
+            text = {
+                Text(
+                    if (pendingSearchToggle == true) {
+                        "The model may run web searches through your SearXNG " +
+                            "server for this conversation. Every search is logged " +
+                            "under its reply."
+                    } else {
+                        "The model will no longer be able to run web searches " +
+                            "in this conversation."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.setSearchEnabled(pendingSearchToggle == true)
+                        pendingSearchToggle = null
+                    }
+                ) { Text("Confirm") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSearchToggle = null }) { Text("Cancel") }
+            }
+        )
     }
 
     Scaffold(
@@ -78,6 +113,22 @@ fun chatScreen(viewModel: ChatViewModel = hiltViewModel(), onBack: () -> Unit) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back"
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { pendingSearchToggle = !state.searchEnabled },
+                        modifier = Modifier.padding(end = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = if (state.searchEnabled) "Web search on" else "Web search off",
+                            tint = if (state.searchEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                 }
@@ -101,13 +152,17 @@ fun chatScreen(viewModel: ChatViewModel = hiltViewModel(), onBack: () -> Unit) {
                     )
                 }
                 if (state.generating &&
-                    (state.text.isNotEmpty() || state.thinking.isNotEmpty() || state.error != null)
+                    (
+                        state.text.isNotEmpty() || state.thinking.isNotEmpty() || state.error != null ||
+                            state.searching.isNotEmpty()
+                        )
                 ) {
                     item {
                         streamingBubble(
                             thinking = state.thinking,
                             text = state.text,
-                            error = state.error
+                            error = state.error,
+                            searching = state.searching
                         )
                     }
                 } else if (state.generating) {
@@ -189,6 +244,9 @@ private fun messageRow(message: ChatMessage, isTrailing: Boolean, streamingError
                     is ContentPart.Image -> Text(text = "[image]")
                 }
             }
+            if (message.searchEvents.isNotEmpty()) {
+                searchChips(message.searchEvents.map { it.query })
+            }
             if (!message.reasoning.isNullOrBlank()) {
                 thinkingExpander(text = message.reasoning.orEmpty())
             }
@@ -222,7 +280,7 @@ private fun messageRow(message: ChatMessage, isTrailing: Boolean, streamingError
 }
 
 @Composable
-private fun streamingBubble(thinking: String, text: String, error: String?) {
+private fun streamingBubble(thinking: String, text: String, error: String?, searching: List<String>) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -241,6 +299,9 @@ private fun streamingBubble(thinking: String, text: String, error: String?) {
             if (thinking.isNotEmpty()) {
                 thinkingExpander(text = thinking, defaultExpanded = true)
             }
+            if (searching.isNotEmpty()) {
+                searchingRow(searching)
+            }
             if (text.isNotEmpty()) {
                 Text(text = text)
             }
@@ -252,6 +313,50 @@ private fun streamingBubble(thinking: String, text: String, error: String?) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun searchChips(queries: List<String>) {
+    if (queries.isEmpty()) return
+    Row(
+        modifier = Modifier.padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        queries.forEach { query ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp)
+                )
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = query,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun searchingRow(queries: List<String>) {
+    Row(
+        modifier = Modifier.padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(12.dp),
+            strokeWidth = 1.5.dp
+        )
+        Text(
+            text = "Searching: ${queries.last()}…",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
