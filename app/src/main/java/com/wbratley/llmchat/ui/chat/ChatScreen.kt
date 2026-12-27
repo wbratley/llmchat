@@ -45,8 +45,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wbratley.llmchat.domain.ChatMessage
 import com.wbratley.llmchat.domain.ContentPart
 import com.wbratley.llmchat.domain.MessageRole
@@ -58,7 +58,7 @@ import com.wbratley.llmchat.domain.MessageStatus
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun chatScreen(viewModel: ChatViewModel = viewModel(), onBack: () -> Unit) {
+fun chatScreen(viewModel: ChatViewModel = hiltViewModel(), onBack: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val messages = visibleMessages(state)
 

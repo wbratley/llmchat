@@ -25,8 +25,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wbratley.llmchat.domain.ChatSession
 import java.time.Instant
 import java.time.LocalDateTime
@@ -37,7 +37,7 @@ import java.time.format.DateTimeFormatter
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun conversationsScreen(
-    viewModel: ConversationsViewModel = viewModel(),
+    viewModel: ConversationsViewModel = hiltViewModel(),
     onOpenConversation: (Long) -> Unit,
     onOpenSettings: () -> Unit
 ) {
