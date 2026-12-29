@@ -16,6 +16,8 @@ import com.wbratley.llmchat.domain.SearchPolicy
 import com.wbratley.llmchat.domain.SearchResult
 import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
+import com.wbratley.llmchat.domain.ToolCallRecord
+import com.wbratley.llmchat.domain.ToolDefinition
 import com.wbratley.llmchat.domain.ToolKind
 import com.wbratley.llmchat.domain.WallClock
 import com.wbratley.llmchat.domain.WebSearcher
@@ -118,6 +120,12 @@ constructor(
         failedMessageId: Long
     ): Flow<ChatEvent> = streamReply(sessionId, settings, search, userParts = null, failedMessageId = failedMessageId)
 
+    /**
+     * Servers that rejected native `tools` during this process: they get the
+     * text protocol for the rest of the run (keyed by URL and model).
+     */
+    private val nativeToolsUnsupported = mutableSetOf<String>()
+
     private fun streamReply(
         sessionId: Long,
         server: ServerSettings,
@@ -153,21 +161,27 @@ constructor(
             .filter { it.status == MessageStatus.OK.name }
             .map { it.fromEntity() }
 
-        // The model only gets web tools when we tell it the protocol (and
-        // the user explicitly enabled them for this conversation).
-        val systemMessages = if (search?.enabled == true) {
+        // Web tools are offered only when the user enabled them for this
+        // conversation. Preferred form: native function calling (the server
+        // parses the model's call). Fallback: the text protocol (fenced
+        // blocks in the content), used when disabled, known-unsupported for
+        // this server, or rejected mid-turn below.
+        val toolsOn = search?.enabled == true
+        var native =
+            toolsOn && server.nativeToolCalls && "${server.serverUrl}|${server.model}" !in nativeToolsUnsupported
+        fun systemMessages() = if (!toolsOn) {
+            emptyList()
+        } else {
             listOf(
                 ChatMessage(
                     id = 0,
                     sessionId = sessionId,
                     role = MessageRole.SYSTEM,
-                    parts = listOf(ContentPart.Text(webPrompt(search))),
+                    parts = listOf(ContentPart.Text(webPrompt(search, native))),
                     reasoning = null,
                     createdAt = clock.nowMs()
                 )
             )
-        } else {
-            emptyList()
         }
 
         val answer = StringBuilder()
@@ -177,10 +191,10 @@ constructor(
         var errorMessage: String? = null
         var cancelled = false
         // The sub-stream's Done is held back until the whole reply (possibly
-        // several search loop iterations) is finished, then forwarded once.
+        // several tool-loop iterations) is finished, then forwarded once.
         var gotDone = false
-        // Transcript for follow-up model invocations (the search loop).
-        var transcript: List<ChatMessage> = systemMessages + history
+        // Transcript for follow-up model invocations (the tool loop).
+        var transcript: List<ChatMessage> = systemMessages() + history
 
         /** Fails the reply with [message]; the reason is persisted on it. */
         suspend fun fail(message: String) {
@@ -196,10 +210,16 @@ constructor(
                 val iterationStart = answer.length
                 var streamError: String? = null
                 var call: WebToolDetector.Output.ToolCall? = null
+                val nativeCalls = mutableListOf<ChatEvent.ToolCall>()
                 gotDone = false
 
+                val request = ChatRequest(
+                    model = server.model,
+                    messages = transcript,
+                    tools = if (native && search != null) toolDefinitions(search) else emptyList()
+                )
                 try {
-                    chatApi.stream(server, ChatRequest(model = server.model, messages = transcript)).collect { event ->
+                    chatApi.stream(server, request).collect { event ->
                         when (event) {
                             is ChatEvent.Token -> detector.accept(event.text).forEach { out ->
                                 when (out) {
@@ -219,6 +239,8 @@ constructor(
                                 thinking.append(event.text)
                                 send(event)
                             }
+
+                            is ChatEvent.ToolCall -> nativeCalls += event
 
                             is ChatEvent.SearchStarted -> Unit
 
@@ -246,15 +268,120 @@ constructor(
                         is WebToolDetector.Output.ToolCall -> call = out
                     }
                 }
+
+                // A server without tool support rejects `tools` outright:
+                // switch this server to the text protocol and redo the turn.
+                val error = streamError
+                if (error != null && native && request.tools.isNotEmpty() && error.isToolRejection()) {
+                    nativeToolsUnsupported += "${server.serverUrl}|${server.model}"
+                    native = false
+                    answer.setLength(iterationStart)
+                    transcript = systemMessages() + history
+                    continue@outer
+                }
+
                 if (detector.outcome == WebToolDetector.Outcome.Malformed) {
                     fail("Malformed web tool call from the model")
                     break@outer
                 }
-                val error = streamError
                 if (error != null) {
                     fail(error)
                     break@outer
                 }
+
+                if (nativeCalls.isNotEmpty()) {
+                    // Native calls win over any fenced block the model may
+                    // also have written.
+                    val settings = search
+                    if (settings == null) {
+                        fail("Web tools are not available")
+                        break@outer
+                    }
+                    val results = mutableListOf<ChatMessage>()
+                    var ranOut = false
+                    for (toolCall in nativeCalls) {
+                        // Parallel calls are normal under native calling: run
+                        // as many as the per-turn cap allows and tell the model
+                        // the rest were skipped, instead of failing the turn.
+                        if (searchEvents.size >= MAX_TOOLS_PER_TURN) {
+                            results += toolResult(toolCall.id, skippedToolResult(MAX_TOOLS_PER_TURN))
+                            continue
+                        }
+                        val parsed = WebToolDetector.nativeCall(toolCall.name, toolCall.argumentsJson)
+                        if (parsed == null || !toolAvailable(settings, parsed.kind)) {
+                            fail("The model asked for an unavailable tool (${toolCall.name})")
+                            ranOut = true
+                            break
+                        }
+                        send(ChatEvent.SearchStarted(parsed.query, parsed.kind))
+                        var text: String? = null
+                        try {
+                            text = when (parsed.kind) {
+                                ToolKind.SEARCH -> {
+                                    val results = SearchPolicy(
+                                        settings.allowedDomains.toSet(),
+                                        settings.blockedDomains.toSet()
+                                    )
+                                        .filter(
+                                            webSearcher.search(
+                                                settings.endpoint,
+                                                parsed.query,
+                                                minOf(parsed.maxResults, settings.maxResults)
+                                            )
+                                        )
+                                    searchEvents += SearchEvent(parsed.query, MessageStatus.OK, results)
+                                    resultsMessage(parsed.query, results, remind = false)
+                                }
+
+                                ToolKind.NEWS -> {
+                                    val clusters = newsFetcher.news(
+                                        settings.newsEndpoint,
+                                        parsed.query,
+                                        minOf(parsed.maxResults, settings.maxResults)
+                                    )
+                                    searchEvents +=
+                                        SearchEvent(
+                                            parsed.query,
+                                            MessageStatus.OK,
+                                            newsResults(clusters),
+                                            ToolKind.NEWS
+                                        )
+                                    newsMessage(parsed.query, clusters, remind = false)
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            cancelled = true
+                            break
+                        } catch (e: Exception) {
+                            searchEvents += SearchEvent(parsed.query, MessageStatus.FAILED, emptyList(), parsed.kind)
+                            fail(toolFailureMessage(parsed.kind, e))
+                            ranOut = true
+                            break
+                        }
+                        results += toolResult(toolCall.id, text)
+                    }
+                    if (cancelled || ranOut) break@outer
+                    val iterationAnswer = answer.substring(iterationStart)
+                    transcript = transcript +
+                        ChatMessage(
+                            id = 0,
+                            sessionId = sessionId,
+                            role = MessageRole.ASSISTANT,
+                            parts = if (iterationAnswer.isEmpty()) {
+                                emptyList()
+                            } else {
+                                listOf(
+                                    ContentPart.Text(iterationAnswer)
+                                )
+                            },
+                            reasoning = null,
+                            createdAt = clock.nowMs(),
+                            toolCalls = nativeCalls.map { ToolCallRecord(it.id, it.name, it.argumentsJson) }
+                        ) +
+                        results
+                    continue@outer
+                }
+
                 val toolCall = call ?: break@outer
 
                 val searchSettings = search
@@ -290,7 +417,7 @@ constructor(
                                 )
                             )
                             searchEvents += SearchEvent(toolCall.query, MessageStatus.OK, results)
-                            followUp = resultsMessage(toolCall.query, results)
+                            followUp = resultsMessage(toolCall.query, results, remind = true)
                         }
 
                         ToolKind.NEWS -> {
@@ -305,7 +432,7 @@ constructor(
                                 newsResults(clusters),
                                 ToolKind.NEWS
                             )
-                            followUp = newsMessage(toolCall.query, clusters)
+                            followUp = newsMessage(toolCall.query, clusters, remind = true)
                         }
                     }
                 } catch (e: CancellationException) {
@@ -318,13 +445,7 @@ constructor(
                         emptyList(),
                         toolCall.kind
                     )
-                    fail(
-                        if (toolCall.kind == ToolKind.NEWS) {
-                            "News feed fetch failed: ${e.message}"
-                        } else {
-                            "Web search failed: ${e.message}"
-                        }
-                    )
+                    fail(toolFailureMessage(toolCall.kind, e))
                 }
                 if (cancelled || toolFailed) break@outer
                 val followUpText = followUp!!
@@ -395,6 +516,30 @@ constructor(
         }
     }
 
+    private fun toolResult(id: String, text: String): ChatMessage = ChatMessage(
+        id = 0,
+        sessionId = 0,
+        role = MessageRole.TOOL,
+        parts = listOf(ContentPart.Text(text)),
+        reasoning = null,
+        createdAt = 0,
+        toolCallId = id
+    )
+
+    private fun skippedToolResult(cap: Int): String =
+        "Not executed: the per-turn limit of $cap tool calls was reached. " +
+            "Answer with the results you already have; do not call more tools for this."
+
+    private fun toolFailureMessage(kind: ToolKind, e: Exception): String = if (kind == ToolKind.NEWS) {
+        "News feed fetch failed: ${e.message}"
+    } else {
+        "Web search failed: ${e.message}"
+    }
+
+    /** Whether a stream error is the server refusing the `tools` field. */
+    private fun String.isToolRejection(): Boolean =
+        startsWith("HTTP 4") && (contains("tool", ignoreCase = true) || contains("function", ignoreCase = true))
+
     private fun toolAvailable(settings: SearchSettings, kind: ToolKind): Boolean = when (kind) {
         ToolKind.SEARCH -> settings.searchAvailable
         ToolKind.NEWS -> settings.newsAvailable
@@ -413,7 +558,7 @@ constructor(
         }
     }
 
-    private fun newsMessage(topic: String, clusters: List<NewsCluster>): String {
+    private fun newsMessage(topic: String, clusters: List<NewsCluster>, remind: Boolean): String {
         val header = if (topic.isBlank()) {
             "Top stories from the spectrum news feeds right now:"
         } else {
@@ -440,7 +585,7 @@ constructor(
             "Note where outlets across the spectrum agree or diverge in framing; " +
                 "cite outlets and URLs where useful."
         )
-        sb.append(toolReminder(ToolKind.NEWS))
+        if (remind) sb.append(toolReminder(ToolKind.NEWS))
         return sb.toString()
     }
 
@@ -464,11 +609,11 @@ constructor(
             "exactly: $example"
     }
 
-    private fun resultsMessage(query: String, results: List<SearchResult>): String {
+    private fun resultsMessage(query: String, results: List<SearchResult>, remind: Boolean): String {
         if (results.isEmpty()) {
             return "Web search for \"$query\" returned no results. " +
                 "Answer the user's original request from your own knowledge, " +
-                "or ask for clarification." + toolReminder(ToolKind.SEARCH)
+                "or ask for clarification." + (if (remind) toolReminder(ToolKind.SEARCH) else "")
         }
         val sb = StringBuilder("Web search results for \"").append(query).append("\":\n")
         results.forEachIndexed { i, r ->
@@ -480,7 +625,7 @@ constructor(
             sb.append('\n')
         }
         sb.append("Answer the user's original request using these results; cite URLs where useful.")
-        sb.append(toolReminder(ToolKind.SEARCH))
+        if (remind) sb.append(toolReminder(ToolKind.SEARCH))
         return sb.toString()
     }
 
@@ -494,43 +639,83 @@ constructor(
 
     companion object {
         /**
-         * The system prompt teaching the web-tool protocol, restricted to the
-         * tools that are actually configured (an unconfigured tool must never be
-         * promised to the model).
+         * The system prompt introducing the web tools, restricted to the tools
+         * that are actually configured (an unconfigured tool must never be
+         * promised to the model). With [native] the server handles calling
+         * (OpenAI function calling) and only the usage rules are stated;
+         * without it, the fenced text protocol is spelled out.
          */
-        internal fun webPrompt(settings: SearchSettings): String {
+        internal fun webPrompt(settings: SearchSettings, native: Boolean = true): String {
             val tools = mutableListOf<String>()
-            if (settings.searchAvailable) {
-                tools +=
-                    "1. General web search — for facts, verification, and anything not in the news:\n" +
-                    "```search\n" +
-                    "{\"query\": \"your search query\", \"max_results\": 5}\n" +
-                    "```\n" +
-                    "\"max_results\" is optional (1-10, default 5)."
-            }
             if (settings.newsAvailable) {
                 tools +=
-                    (if (settings.searchAvailable) "2. " else "1. ") +
-                    "Spectrum news — live news feeds from 10 UK outlets across the political " +
-                    "spectrum (left to right); articles covering the same event are grouped " +
-                    "into story clusters:\n" +
-                    "```news\n" +
-                    "{\"topic\": \"budget\", \"limit\": 5}\n" +
-                    "```\n" +
-                    "\"topic\" may be empty (\"\") for today's top stories across the spectrum. " +
+                    "news — live news feeds from 10 UK outlets across the political spectrum " +
+                    "(left to right); articles covering the same event are grouped into story clusters. " +
+                    "\"topic\" may be empty (\"\") for today's top stories across the spectrum; " +
                     "\"limit\" is the number of story clusters (1-10, default 5)."
             }
-            return "Web access is enabled for this conversation. You have web tools:\n\n" +
-                tools.joinToString("\n\n") +
-                "\n\nRules:\n" +
-                "- Emit at most one tool block (search or news) per response, " +
-                "placed at the end of your message.\n" +
-                "- The block must contain only the JSON object, nothing else.\n" +
-                "- After your block, the results arrive in a follow-up message; " +
-                "then answer the user's original request, citing URLs and outlets where useful.\n" +
+            if (settings.searchAvailable) {
+                tools +=
+                    "search — general web search, for facts, verification, and anything not in the news. " +
+                    "\"max_results\" is optional (1-10, default 5)."
+            }
+            val how = if (native) {
+                "Call a tool by name; the results come back to you before you answer."
+            } else {
+                "Emit at most one tool block per response, placed at the end of your message, " +
+                    "containing only the JSON object:\n" +
+                    (if (settings.newsAvailable) "```news\n{\"topic\": \"budget\", \"limit\": 5}\n```\n" else "") +
+                    (
+                        if (settings.searchAvailable) {
+                            "```search\n{\"query\": \"budget 2026\", " +
+                                "\"max_results\": 5}\n```"
+                        } else {
+                            ""
+                        }
+                        )
+            }
+            return "Web access is enabled for this conversation. You have these tools:\n" +
+                tools.joinToString(prefix = "- ", separator = "\n- ") + "\n\n" +
+                "Rules:\n" +
+                "- $how\n" +
+                "- After the results arrive, answer the user's original request, " +
+                "citing outlets and URLs where useful.\n" +
                 "- Use news when the user asks about current events, headlines, coverage, or how " +
                 "different papers frame a story; use search for facts and other web lookups.\n" +
-                "- If you do not need the web, answer normally without a block."
+                "- If you do not need the web, answer normally."
+        }
+
+        /** The OpenAI function definitions for the configured tools (native calling). */
+        internal fun toolDefinitions(settings: SearchSettings): List<ToolDefinition> = buildList {
+            if (settings.newsAvailable) {
+                add(
+                    ToolDefinition(
+                        name = "news",
+                        description = "Live news headlines from 10 UK outlets across the political spectrum " +
+                            "(left to right), grouped into story clusters. Use for current events, headlines, " +
+                            "and how different papers frame a story.",
+                        parametersJson = "{\"type\":\"object\",\"properties\":{" +
+                            "\"topic\":{\"type\":\"string\",\"description\":\"What to look for; an empty string " +
+                            "returns today's top stories across the spectrum.\"}," +
+                            "\"limit\":{\"type\":\"integer\",\"description\":\"Number of story clusters (1-10).\"," +
+                            "\"default\":5}}," +
+                            "\"required\":[]}"
+                    )
+                )
+            }
+            if (settings.searchAvailable) {
+                add(
+                    ToolDefinition(
+                        name = "search",
+                        description = "General web search. Use for facts and lookups that are not news coverage.",
+                        parametersJson = "{\"type\":\"object\",\"properties\":{" +
+                            "\"query\":{\"type\":\"string\",\"description\":\"The search query.\"}," +
+                            "\"max_results\":{\"type\":\"integer\",\"description\":\"Results to return (1-10).\"," +
+                            "\"default\":5}}," +
+                            "\"required\":[\"query\"]}"
+                    )
+                )
+            }
         }
 
         const val TITLE_LENGTH = 40

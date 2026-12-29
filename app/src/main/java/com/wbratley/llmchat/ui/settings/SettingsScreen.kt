@@ -137,18 +137,19 @@ fun settingsScreen(viewModel: SettingsViewModel = hiltViewModel(), onBack: () ->
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Server parses native tool calls (llama.cpp)")
+                    Text("Native tool calls (OpenAI function calling)")
                     Text(
-                        text = "Off (default): the app sends tool_choice=none, so the server " +
-                            "cannot parse native tool calls. On: no tool_choice is sent — for " +
-                            "servers that parse them or reject tool_choice.",
+                        text = "On (default): the app declares its web tools to the server and the model " +
+                            "calls them natively — the server parses the call. Falls back to the " +
+                            "text protocol automatically if a server rejects tools. Off: text " +
+                            "protocol (fenced blocks) only.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Switch(
-                    checked = state.serverToolCalls,
-                    onCheckedChange = viewModel::onServerToolCallsChange
+                    checked = state.nativeToolCalls,
+                    onCheckedChange = viewModel::onNativeToolCallsChange
                 )
             }
 

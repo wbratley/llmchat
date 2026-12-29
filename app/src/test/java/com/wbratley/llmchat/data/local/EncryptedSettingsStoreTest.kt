@@ -21,14 +21,14 @@ class EncryptedSettingsStoreTest {
         assertEquals(BuildConfig.DEFAULT_SERVER_URL, settings.serverUrl)
         assertEquals(BuildConfig.DEFAULT_MODEL, settings.model)
         assertNull(settings.apiKey)
-        assertFalse(settings.serverToolCalls)
+        assertTrue(settings.nativeToolCalls) // on by default
     }
 
     @Test
     fun savedSettingsSurviveReload() = runTest {
         val prefs = FakeSharedPreferences()
         val store = EncryptedSettingsStore(prefs)
-        store.save(ServerSettings("http://10.0.0.5:8080", "some-model", "secret", serverToolCalls = true))
+        store.save(ServerSettings("http://10.0.0.5:8080", "some-model", "secret", nativeToolCalls = true))
 
         // A fresh store instance (simulating an app restart) over the same
         // underlying preferences.
@@ -37,11 +37,11 @@ class EncryptedSettingsStoreTest {
         assertEquals("http://10.0.0.5:8080", reloaded.serverUrl)
         assertEquals("some-model", reloaded.model)
         assertEquals("secret", reloaded.apiKey)
-        assertTrue(reloaded.serverToolCalls)
+        assertTrue(reloaded.nativeToolCalls)
 
         // Flipping the flag back off must also persist.
-        store.save(reloaded.copy(serverToolCalls = false))
-        assertFalse(EncryptedSettingsStore(prefs).load().serverToolCalls)
+        store.save(reloaded.copy(nativeToolCalls = false))
+        assertFalse(EncryptedSettingsStore(prefs).load().nativeToolCalls)
     }
 
     @Test

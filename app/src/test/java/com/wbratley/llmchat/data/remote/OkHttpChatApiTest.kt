@@ -6,6 +6,8 @@ import com.wbratley.llmchat.domain.ChatRequest
 import com.wbratley.llmchat.domain.ContentPart
 import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.ServerSettings
+import com.wbratley.llmchat.domain.ToolCallRecord
+import com.wbratley.llmchat.domain.ToolDefinition
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
@@ -176,22 +178,95 @@ class OkHttpChatApiTest {
         val recorded = server.takeRequest()
         assertEquals("POST", recorded.method)
         assertEquals("/v1/chat/completions", recorded.target)
-        // Default settings send tool_choice=none so the server's native
-        // tool-call parser cannot intercept the fenced protocol.
         assertEquals(
-            """{"model":"model-x","messages":[{"role":"user","content":"hello there"}],"stream":true,"tool_choice":"none"}""",
+            """{"model":"model-x","messages":[{"role":"user","content":"hello there"}],"stream":true}""",
             recorded.body!!.utf8()
         )
     }
 
     @Test
-    fun toolChoiceIsOmittedWhenServerToolCalls() = runTest {
+    fun nativeToolsAreDeclaredWithToolChoiceAuto() = runTest {
         server.enqueue(MockResponse.Builder().body(streamBody("""{"content":"ok"}""")).build())
 
-        api.stream(realSettings().copy(serverToolCalls = true), request("hi")).toList()
+        val defs =
+            listOf(
+                ToolDefinition(
+                    "news",
+                    "UK spectrum news.",
+                    "{\"type\":\"object\",\"properties\":{\"topic\":{\"type\":\"string\"}}}"
+                )
+            )
+        api.stream(realSettings(), request("hi").copy(tools = defs)).toList()
+
+        val body = server.takeRequest().body!!.utf8()
+        assertTrue(body.contains("\"tool_choice\":\"auto\""))
+        assertTrue(
+            body.contains(
+                "\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"news\",\"description\":\"UK spectrum news.\",\"parameters\":{\"type\":\"object\""
+            )
+        )
+    }
+
+    @Test
+    fun withoutToolsNeitherToolsNorToolChoiceIsSent() = runTest {
+        server.enqueue(MockResponse.Builder().body(streamBody("""{"content":"ok"}""")).build())
+
+        api.stream(realSettings(), request("hi")).toList()
 
         val body = server.takeRequest().body!!.utf8()
         assertTrue(!body.contains("tool_choice"))
+        assertTrue(!body.contains("\"tools\""))
+    }
+
+    @Test
+    fun streamedToolCallDeltasAreAssembledThenDone() = runTest {
+        // OpenAI streaming shape: first delta carries id + name, the rest
+        // argument fragments, then finish_reason and [DONE].
+        val chunks = listOf(
+            """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function",""" +
+                """"function":{"name":"news","arguments":"{"}}]}}]}""",
+            """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"topic\":"}}]}}]}""",
+            """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"budget\"}"}}]},""" +
+                """"finish_reason":"tool_calls"}]}"""
+        )
+        val body = chunks.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n"
+        server.enqueue(MockResponse.Builder().body(body).build())
+
+        val events = api.stream(realSettings(), request("hi")).toList()
+
+        assertEquals(
+            listOf(ChatEvent.ToolCall("call_1", "news", "{\"topic\":\"budget\"}"), ChatEvent.Done),
+            events
+        )
+    }
+
+    @Test
+    fun assistantToolCallTurnAndToolResultSerialiseAsOpenAI() = runTest {
+        server.enqueue(MockResponse.Builder().body(streamBody("""{"content":"ok"}""")).build())
+        val base = request("hi").messages.single()
+        val assistant = base.copy(
+            role = MessageRole.ASSISTANT,
+            parts = emptyList(),
+            toolCalls = listOf(ToolCallRecord("call_1", "news", "{\"topic\":\"budget\"}"))
+        )
+        val tool = base.copy(
+            role = MessageRole.TOOL,
+            parts = listOf(ContentPart.Text("results")),
+            toolCallId = "call_1"
+        )
+
+        api.stream(realSettings(), request("hi").copy(messages = listOf(base, assistant, tool))).toList()
+
+        val body = server.takeRequest().body!!.utf8()
+        // Assistant turn carries the call (content omitted: tool-only turn) …
+        assertTrue(
+            body.contains(
+                """"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"news","arguments":""""
+            )
+        )
+        assertTrue(body.contains(""""arguments":"{\"topic\":\"budget\"}""""))
+        // … and the tool result references it by id.
+        assertTrue(body.contains(""""role":"tool","content":"results","tool_call_id":"call_1""""))
     }
 
     @Test
@@ -215,7 +290,7 @@ class OkHttpChatApiTest {
         assertEquals(
             """{"model":"model-x","messages":[{"role":"user","content":[{"type":"text","text":"see"},""" +
                 """{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AAA"}}]}],""" +
-                """"stream":true,"tool_choice":"none"}""",
+                """"stream":true}""",
             server.takeRequest().body!!.utf8()
         )
     }
@@ -246,7 +321,7 @@ class OkHttpChatApiTest {
                 """{"role":"user","content":[{"type":"text","text":"hi"},""" +
                 """{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AAA"}}]},""" +
                 """{"role":"assistant","content":"earlier reply"}],""" +
-                """"stream":true,"tool_choice":"none"}""",
+                """"stream":true}""",
             server.takeRequest().body!!.utf8()
         )
     }

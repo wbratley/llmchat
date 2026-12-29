@@ -159,6 +159,10 @@ constructor(
                             is ChatEvent.SearchStarted ->
                                 st.copy(searching = st.searching + InFlightTool(event.kind, event.query))
 
+                            is ChatEvent.ToolCall -> st
+
+                            // executed by the repository
+
                             is ChatEvent.Error -> st.copy(error = event.message)
 
                             ChatEvent.Done -> st

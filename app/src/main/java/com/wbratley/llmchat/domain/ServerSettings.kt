@@ -9,16 +9,15 @@ data class ServerSettings(
     val model: String,
     val apiKey: String?,
     /**
-     * Whether the server itself parses the model's native tool calls
-     * (llama.cpp's server-side tool-call parser).
-     *
-     * false (default): the app sends `tool_choice: "none"` so the server
-     * cannot intercept tool calls and the fenced tool protocol stays clean.
-     * true: the app sends no `tool_choice` (some OpenAI-compatible servers
-     * reject `tool_choice` without `tools`); the client copes with whatever
-     * the server's parser does to the stream.
+     * Use native function calling (OpenAI `tools`): the app declares its web
+     * tools to the server and the model calls them natively — the server
+     * parses the call, so nothing depends on the model formatting a fenced
+     * block. On by default; llama.cpp and OpenAI-compatible servers with tool
+     * support accept it, and the app falls back to its text protocol
+     * automatically when a server rejects `tools`. Off forces the text
+     * protocol (fenced blocks in the content) everywhere.
      */
-    val serverToolCalls: Boolean = false
+    val nativeToolCalls: Boolean = true
 ) {
     companion object {
         /**

@@ -93,7 +93,6 @@ class WebToolDetector {
             Opener(NATIVE_OPEN, null)
         )
 
-    private val json = Json { ignoreUnknownKeys = true }
     private var pending = ""
     private var inBlock = false
     private var blockKind: ToolKind? = null
@@ -374,34 +373,46 @@ class WebToolDetector {
         return nativeCall(name, args)
     }
 
-    private fun nativeCall(name: String, args: JsonObject): Output.ToolCall? = when (name.lowercase()) {
-        "search" -> {
-            val query = args.string("query")
-            if (query.isNullOrEmpty()) {
-                null
-            } else {
-                Output.ToolCall(ToolKind.SEARCH, query, clamp(args.int("max_results") ?: DEFAULT_MAX_RESULTS))
-            }
-        }
-
-        "news" -> Output.ToolCall(
-            ToolKind.NEWS,
-            args.string("topic").orEmpty(),
-            clamp(args.int("limit") ?: DEFAULT_LIMIT)
-        )
-
-        else -> null
-    }
-
-    private fun JsonObject.string(key: String): String? =
-        (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
-
-    private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
-
-    private fun clamp(n: Int): Int = n.coerceIn(MIN_CALL_RESULTS, MAX_CALL_RESULTS)
-
     companion object {
         const val CLOSE = "```"
+
+        private val json = Json { ignoreUnknownKeys = true }
+
+        /**
+         * Parses a native (OpenAI `tool_calls`) function call for this app's
+         * tools: [name] is `search` or `news`, [argumentsJson] its arguments
+         * object. Null when the tool or the arguments are not valid.
+         */
+        fun nativeCall(name: String, argumentsJson: String): Output.ToolCall? {
+            val args = runCatching { json.parseToJsonElement(argumentsJson).jsonObject }.getOrNull() ?: return null
+            return nativeCall(name, args)
+        }
+
+        private fun nativeCall(name: String, args: JsonObject): Output.ToolCall? = when (name.lowercase()) {
+            "search" -> {
+                val query = args.string("query")
+                if (query.isNullOrEmpty()) {
+                    null
+                } else {
+                    Output.ToolCall(ToolKind.SEARCH, query, clamp(args.int("max_results") ?: DEFAULT_MAX_RESULTS))
+                }
+            }
+
+            "news" -> Output.ToolCall(
+                ToolKind.NEWS,
+                args.string("topic").orEmpty(),
+                clamp(args.int("limit") ?: DEFAULT_LIMIT)
+            )
+
+            else -> null
+        }
+
+        private fun JsonObject.string(key: String): String? =
+            (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+
+        private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
+
+        private fun clamp(n: Int): Int = n.coerceIn(MIN_CALL_RESULTS, MAX_CALL_RESULTS)
 
         /**
          * The model's native (Qwen/Hermes-style) tool-call tags. Built by

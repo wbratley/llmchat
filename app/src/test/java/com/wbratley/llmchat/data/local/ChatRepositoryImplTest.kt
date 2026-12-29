@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package com.wbratley.llmchat.data.local
 
 import com.wbratley.llmchat.domain.ChatEvent
@@ -13,6 +15,7 @@ import com.wbratley.llmchat.domain.NewsCluster
 import com.wbratley.llmchat.domain.SearchResult
 import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
+import com.wbratley.llmchat.domain.ToolCallRecord
 import com.wbratley.llmchat.domain.ToolKind
 import com.wbratley.llmchat.domain.WallClock
 import com.wbratley.llmchat.domain.WebToolDetector
@@ -77,7 +80,9 @@ class ChatRepositoryImplTest {
     private val searcher = FakeWebSearcher()
     private val newsFetcher = FakeNewsFetcher()
     private val clock: WallClock = WallClock { 1000L }
-    private val settings = ServerSettings("http://test", "model-a", null)
+
+    // Text protocol by default here; the native-calling tests opt in explicitly.
+    private val settings = ServerSettings("http://test", "model-a", null, nativeToolCalls = false)
     private val searchOn = SearchSettings("http://search", 5, emptyList(), emptyList())
     private val newsOn = SearchSettings("http://search", 5, emptyList(), emptyList(), "http://news")
 
@@ -715,6 +720,159 @@ class ChatRepositoryImplTest {
                 it.text
             }
         )
+    }
+
+    // --- native function calling (OpenAI tools): the server parses the model's call ---
+
+    private val nativeSettings = settings.copy(nativeToolCalls = true)
+
+    @Test
+    fun send_nativeToolCall_executesToolAndReinvokesWithToolMessages() = runTest {
+        newsFetcher.clusters = budgetClusters
+        api.scripts += listOf(
+            ChatEvent.Thinking("need the news"),
+            ChatEvent.ToolCall("call_1", "news", "{\"topic\": \"budget\", \"limit\": 2}"),
+            ChatEvent.Done
+        )
+        api.scripts += listOf(ChatEvent.Token("Budget coverage below."), ChatEvent.Done)
+
+        val events = mutableListOf<ChatEvent>()
+        launch { repo.send(1L, nativeSettings, newsOn, listOf(ContentPart.Text("budget?"))).collect { events += it } }
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(
+                ChatEvent.Thinking("need the news"),
+                ChatEvent.SearchStarted("budget", ToolKind.NEWS),
+                ChatEvent.Token("Budget coverage below."),
+                ChatEvent.Done
+            ),
+            events
+        )
+        assertEquals(Triple("http://news", "budget", 2), newsFetcher.calls.single())
+        assertEquals("NEWS", searchEventDao.events.single().kind)
+        assertEquals("OK", messageDao.inserted[1].status)
+        assertEquals("Budget coverage below.", messageDao.inserted[1].partsJson.toTextPart())
+
+        // Declared to the server on both requests; system prompt is the native one.
+        assertTrue(api.requests[0].tools.any { it.name == "news" } && api.requests[0].tools.any { it.name == "search" })
+        assertTrue(
+            !api.requests[0].messages.first().parts.filterIsInstance<ContentPart.Text>().single().text.contains("```")
+        )
+        // The re-invocation carries the assistant's tool call and a tool result with the matching id.
+        val second = api.requests[1].messages
+        val assistant = second.filter { it.role == MessageRole.ASSISTANT }.single()
+        assertEquals(
+            listOf(ToolCallRecord("call_1", "news", "{\"topic\": \"budget\", \"limit\": 2}")),
+            assistant.toolCalls
+        )
+        val tool = second.filter { it.role == MessageRole.TOOL }.single()
+        assertEquals("call_1", tool.toolCallId)
+        assertTrue(
+            tool.parts.filterIsInstance<ContentPart.Text>().single().text.contains("Tax bill lands in Parliament")
+        )
+        // No fence reminder in native mode.
+        assertTrue(
+            second.none { m ->
+                m.parts.any { p ->
+                    p is ContentPart.Text &&
+                        p.text.contains("Reminder: a tool block")
+                }
+            }
+        )
+    }
+
+    @Test
+    fun send_parallelNativeCalls_runsBothWithinCap() = runTest {
+        newsFetcher.clusters = budgetClusters
+        searcher.results = listOf(SearchResult("R", "https://example.com/r", null))
+        api.scripts += listOf(
+            ChatEvent.ToolCall("c1", "news", "{\"topic\": \"\"}"),
+            ChatEvent.ToolCall("c2", "search", "{\"query\": \"budget\", \"max_results\": 1}"),
+            ChatEvent.Done
+        )
+        api.scripts += listOf(ChatEvent.Token("done"), ChatEvent.Done)
+
+        launch { repo.send(1L, nativeSettings, newsOn, listOf(ContentPart.Text("go"))).collect {} }
+        advanceUntilIdle()
+
+        assertEquals(1, newsFetcher.calls.size)
+        assertEquals(1, searcher.calls.size)
+        assertEquals(setOf("NEWS", "SEARCH"), searchEventDao.events.map { it.kind }.toSet())
+        val third = api.requests[1].messages
+        assertEquals(2, third.filter { it.role == MessageRole.TOOL }.size)
+        assertEquals(listOf("c1", "c2"), third.filter { it.role == MessageRole.TOOL }.map { it.toolCallId })
+    }
+
+    @Test
+    fun send_fourParallelNativeCalls_runsThreeAndTellsTheModelAboutTheFourth() = runTest {
+        newsFetcher.clusters = budgetClusters
+        api.scripts += listOf(
+            ChatEvent.ToolCall("c1", "news", "{\"topic\": \"a\"}"),
+            ChatEvent.ToolCall("c2", "news", "{\"topic\": \"b\"}"),
+            ChatEvent.ToolCall("c3", "news", "{\"topic\": \"c\"}"),
+            ChatEvent.ToolCall("c4", "news", "{\"topic\": \"d\"}"),
+            ChatEvent.Done
+        )
+        api.scripts += listOf(ChatEvent.Token("best I have"), ChatEvent.Done)
+
+        val events = mutableListOf<ChatEvent>()
+        launch { repo.send(1L, nativeSettings, newsOn, listOf(ContentPart.Text("go"))).collect { events += it } }
+        advanceUntilIdle()
+
+        assertEquals(3, newsFetcher.calls.size)
+        assertEquals(3, searchEventDao.events.size)
+        assertEquals(ChatEvent.Token("best I have"), events[events.indexOfLast { it is ChatEvent.Token }])
+        assertEquals("OK", messageDao.inserted[1].status)
+        val toolMessages = api.requests[1].messages.filter { it.role == MessageRole.TOOL }
+        assertEquals(listOf("c1", "c2", "c3", "c4"), toolMessages.map { it.toolCallId })
+        assertTrue(
+            toolMessages.last().parts.filterIsInstance<ContentPart.Text>().single().text.startsWith("Not executed")
+        )
+    }
+
+    @Test
+    fun send_nativeCallForUnknownTool_failsWithReason() = runTest {
+        api.scripts += listOf(ChatEvent.ToolCall("c1", "weather", "{\"city\": \"Oslo\"}"), ChatEvent.Done)
+
+        val events = mutableListOf<ChatEvent>()
+        launch { repo.send(1L, nativeSettings, newsOn, listOf(ContentPart.Text("weather?"))).collect { events += it } }
+        advanceUntilIdle()
+
+        assertEquals(listOf<ChatEvent>(ChatEvent.Error("The model asked for an unavailable tool (weather)")), events)
+        assertEquals("FAILED", messageDao.inserted[1].status)
+    }
+
+    @Test
+    fun send_serverRejectsTools_fallsBackToTextProtocolAndRemembersTheServer() = runTest {
+        api.rejectTools = "HTTP 400: Model does not support tools"
+        // Attempt 1 (native) is rejected by the fake; attempt 2 uses the fence script; attempt 3 answers.
+        api.scripts += newsFenceScript
+        api.scripts += listOf(ChatEvent.Token("answer"), ChatEvent.Done)
+        newsFetcher.clusters = budgetClusters
+
+        val events = mutableListOf<ChatEvent>()
+        launch { repo.send(1L, nativeSettings, newsOn, listOf(ContentPart.Text("budget?"))).collect { events += it } }
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(ChatEvent.SearchStarted("budget", ToolKind.NEWS), ChatEvent.Token("answer"), ChatEvent.Done),
+            events
+        )
+        assertTrue(api.requests[0].tools.isNotEmpty()) // native first
+        assertTrue(api.requests[1].tools.isEmpty()) // then the text protocol
+        assertTrue(
+            api.requests[1].messages.first().parts.filterIsInstance<ContentPart.Text>().single().text.contains(
+                "```news"
+            )
+        )
+        assertEquals("OK", messageDao.inserted[1].status)
+
+        // Next turn on the same server goes straight to the text protocol.
+        api.scripts += listOf(ChatEvent.Token("second"), ChatEvent.Done)
+        launch { repo.send(1L, nativeSettings, newsOn, listOf(ContentPart.Text("again"))).collect {} }
+        advanceUntilIdle()
+        assertTrue(api.requests[3].tools.isEmpty())
     }
 
     // --- issue #4: text held back as a possible opener is released at stream end ---

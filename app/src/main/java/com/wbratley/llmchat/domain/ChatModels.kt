@@ -7,7 +7,10 @@ import kotlinx.serialization.Serializable
 enum class MessageRole {
     USER,
     ASSISTANT,
-    SYSTEM
+    SYSTEM,
+
+    /** A tool result handed back to the model (native function calling); never persisted. */
+    TOOL
 }
 
 /** Whether the message was delivered successfully by the server. */
@@ -59,8 +62,18 @@ data class ChatMessage(
     /** Why the message failed, when [status] is [MessageStatus.FAILED]. */
     val error: String? = null,
     /** Web searches the model issued for this message (assistant only). */
-    val searchEvents: List<SearchEvent> = emptyList()
+    val searchEvents: List<SearchEvent> = emptyList(),
+    /** Native tool calls the model made in this (assistant) turn; never persisted. */
+    val toolCalls: List<ToolCallRecord> = emptyList(),
+    /** For [MessageRole.TOOL]: the call this message answers. */
+    val toolCallId: String? = null
 )
+
+/** A tool the server may let the model call (OpenAI function-calling shape). */
+data class ToolDefinition(val name: String, val description: String, val parametersJson: String)
+
+/** One tool call the model made (an OpenAI `tool_calls` entry). */
+data class ToolCallRecord(val id: String, val name: String, val argumentsJson: String)
 
 /** A conversation between the user and the model. */
 data class ChatSession(

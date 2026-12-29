@@ -29,7 +29,7 @@ data class SettingsState(
     val model: String = "",
     val apiKey: String = "",
     /** The server parses native tool calls; off = the app sends tool_choice=none. */
-    val serverToolCalls: Boolean = false,
+    val nativeToolCalls: Boolean = true,
     /** Normalized URL; null while the field is unusable. */
     val normalizedUrl: String? = null,
     val test: TestState = TestState.Idle,
@@ -75,7 +75,7 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
                     url = saved.serverUrl,
                     model = saved.model,
                     apiKey = saved.apiKey.orEmpty(),
-                    serverToolCalls = saved.serverToolCalls,
+                    nativeToolCalls = saved.nativeToolCalls,
                     normalizedUrl = ServerSettings.normalizeUrl(saved.serverUrl),
                     searchUrl = savedSearch.endpoint,
                     newsUrl = savedSearch.newsEndpoint,
@@ -108,8 +108,8 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         _state.update { applyDirty(it.copy(apiKey = apiKey)) }
     }
 
-    fun onServerToolCallsChange(serverToolCalls: Boolean) {
-        _state.update { applyDirty(it.copy(serverToolCalls = serverToolCalls)) }
+    fun onNativeToolCallsChange(nativeToolCalls: Boolean) {
+        _state.update { applyDirty(it.copy(nativeToolCalls = nativeToolCalls)) }
     }
 
     fun onSearchUrlChange(searchUrl: String) {
@@ -153,7 +153,7 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         val url: String,
         val model: String,
         val apiKey: String,
-        val serverToolCalls: Boolean,
+        val nativeToolCalls: Boolean,
         val searchUrl: String,
         val newsUrl: String,
         val searchMaxResults: String,
@@ -165,7 +165,7 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
                 s.url,
                 s.model,
                 s.apiKey,
-                s.serverToolCalls,
+                s.nativeToolCalls,
                 s.searchUrl,
                 s.newsUrl,
                 s.searchMaxResults,
@@ -175,14 +175,14 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         }
     }
 
-    private var baseline: Baseline = Baseline("", "", "", false, "", "", "", "", "")
+    private var baseline: Baseline = Baseline("", "", "", true, "", "", "", "", "")
 
     /** Recomputes [SettingsState.dirty] against the last loaded/saved values. */
     private fun applyDirty(s: SettingsState): SettingsState = s.copy(
         dirty = s.url != baseline.url ||
             s.model != baseline.model ||
             s.apiKey != baseline.apiKey ||
-            s.serverToolCalls != baseline.serverToolCalls ||
+            s.nativeToolCalls != baseline.nativeToolCalls ||
             s.searchUrl != baseline.searchUrl ||
             s.newsUrl != baseline.newsUrl ||
             s.searchMaxResults != baseline.searchMaxResults ||
@@ -199,7 +199,7 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         }
         _state.update { it.copy(test = TestState.Testing) }
         viewModelScope.launch {
-            val settings = ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() }, s.serverToolCalls)
+            val settings = ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() }, s.nativeToolCalls)
             val result = runCatching { chatApi.fetchModels(settings) }
             _state.update {
                 it.copy(
@@ -220,7 +220,7 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         viewModelScope.launch {
             runCatching {
                 settingsStore.save(
-                    ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() }, s.serverToolCalls)
+                    ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() }, s.nativeToolCalls)
                 )
             }.onFailure { e ->
                 _state.update { it.copy(test = TestState.Failure("Could not save settings: ${e.message}")) }

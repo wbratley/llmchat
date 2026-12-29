@@ -4,6 +4,7 @@ import com.wbratley.llmchat.domain.ChatMessage
 import com.wbratley.llmchat.domain.ChatRequest
 import com.wbratley.llmchat.domain.ContentPart
 import com.wbratley.llmchat.domain.MessageRole
+import com.wbratley.llmchat.domain.ToolDefinition
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -26,24 +27,49 @@ data class WireRequest(
     val model: String,
     val messages: List<WireMessage>,
     val stream: Boolean = true,
-    /**
-     * `"none"` tells the server not to parse native tool calls (off by
-     * default); null (omitted from the wire, `explicitNulls=false`) when the
-     * server is expected to parse them itself.
-     */
+    /** Native function calling: the tools the model may call (omitted when empty). */
+    val tools: List<WireTool>? = null,
+    /** `"auto"` whenever [tools] is sent; omitted otherwise. */
     @SerialName("tool_choice") val toolChoice: String? = null
 ) {
     companion object {
-        fun from(request: ChatRequest, serverToolCalls: Boolean = false): WireRequest = WireRequest(
+        fun from(request: ChatRequest): WireRequest = WireRequest(
             model = request.model,
             messages = request.messages.map(WireMessage::from),
-            toolChoice = if (serverToolCalls) null else "none"
+            tools = request.tools.takeIf { it.isNotEmpty() }?.map(WireTool::from),
+            toolChoice = if (request.tools.isEmpty()) null else "auto"
+        )
+    }
+}
+
+/** One function the model may call (OpenAI `tools[]` entry). */
+@Serializable
+data class WireTool(val type: String = "function", val function: WireFunction) {
+    companion object {
+        fun from(def: ToolDefinition): WireTool = WireTool(
+            function = WireFunction(def.name, def.description, wireJson.parseToJsonElement(def.parametersJson))
         )
     }
 }
 
 @Serializable
-data class WireMessage(val role: String, val content: JsonElement) {
+data class WireFunction(val name: String, val description: String, val parameters: JsonElement)
+
+/** A tool call the model made, echoed back on the assistant turn (OpenAI shape). */
+@Serializable
+data class WireToolCall(val id: String, val type: String = "function", val function: WireFunctionCall)
+
+@Serializable
+data class WireFunctionCall(val name: String, val arguments: String)
+
+@Serializable
+data class WireMessage(
+    val role: String,
+    /** Plain string, array of parts, or null for an assistant turn that only calls tools. */
+    val content: JsonElement? = null,
+    @SerialName("tool_calls") val toolCalls: List<WireToolCall>? = null,
+    @SerialName("tool_call_id") val toolCallId: String? = null
+) {
     companion object {
         /**
          * OpenAI accepts `content` as a plain string or an array of parts.
@@ -55,15 +81,26 @@ data class WireMessage(val role: String, val content: JsonElement) {
         fun from(message: ChatMessage): WireMessage {
             val text = message.parts.filterIsInstance<ContentPart.Text>().joinToString("") { it.text }
             val hasImage = message.parts.any { it is ContentPart.Image }
-            val content: JsonElement =
-                if (message.role == MessageRole.SYSTEM || message.role == MessageRole.ASSISTANT || !hasImage) {
+            val content: JsonElement? =
+                if (message.role == MessageRole.TOOL ||
+                    (message.role == MessageRole.ASSISTANT && text.isEmpty() && message.toolCalls.isNotEmpty())
+                ) {
+                    // OpenAI wants null content on tool results / tool-only turns.
+                    if (message.role == MessageRole.TOOL) JsonPrimitive(text) else null
+                } else if (message.role == MessageRole.SYSTEM || message.role == MessageRole.ASSISTANT || !hasImage) {
                     JsonPrimitive(text)
                 } else {
                     JsonArray(
                         message.parts.map { wireJson.encodeToJsonElement(WirePart.serializer(), WirePart.from(it)) }
                     )
                 }
-            return WireMessage(message.role.name.lowercase(), content)
+            return WireMessage(
+                role = message.role.name.lowercase(),
+                content = content,
+                toolCalls = message.toolCalls.takeIf { it.isNotEmpty() }
+                    ?.map { WireToolCall(it.id, function = WireFunctionCall(it.name, it.argumentsJson)) },
+                toolCallId = message.toolCallId
+            )
         }
     }
 }
@@ -94,14 +131,27 @@ data class WireImageUrl(val url: String)
 data class WireChunk(val choices: List<WireChoice> = emptyList())
 
 @Serializable
-data class WireChoice(val delta: WireDelta? = null)
+data class WireChoice(val delta: WireDelta? = null, @SerialName("finish_reason") val finishReason: String? = null)
 
 @Serializable
 data class WireDelta(
     val role: String? = null,
     val content: String? = null,
-    @SerialName("reasoning_content") val reasoning: String? = null
+    @SerialName("reasoning_content") val reasoning: String? = null,
+    /** Native tool-call deltas: the first carries id and name, the rest argument fragments. */
+    @SerialName("tool_calls") val toolCalls: List<WireToolCallDelta>? = null
 )
+
+@Serializable
+data class WireToolCallDelta(
+    val index: Int = 0,
+    val id: String? = null,
+    val type: String? = null,
+    val function: WireFunctionCallDelta? = null
+)
+
+@Serializable
+data class WireFunctionCallDelta(val name: String? = null, val arguments: String? = null)
 
 /** Error body of failed requests (`{"error": {...}}`). */
 @Serializable

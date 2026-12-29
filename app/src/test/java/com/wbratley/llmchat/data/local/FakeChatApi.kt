@@ -17,11 +17,20 @@ import kotlinx.coroutines.flow.flow
 class FakeChatApi : ChatApi {
     val scripts = mutableListOf<List<ChatEvent>>()
     var hangAfterScript = false
+
+    /** When set, a request carrying `tools` fails with this error (server without tool support). */
+    var rejectTools: String? = null
     val requests = mutableListOf<ChatRequest>()
+    private var served = 0
 
     override fun stream(settings: ServerSettings, request: ChatRequest): Flow<ChatEvent> = flow {
         requests += request
-        val script = scripts.getOrElse(requests.size - 1) { scripts.lastOrNull() ?: emptyList() }
+        if (rejectTools != null && request.tools.isNotEmpty()) {
+            // Rejected before any script is consumed: the caller's retry gets the next one.
+            emit(ChatEvent.Error(rejectTools!!))
+            return@flow
+        }
+        val script = scripts.getOrElse(served++) { scripts.lastOrNull() ?: emptyList() }
         script.forEach { emit(it) }
         if (hangAfterScript) {
             awaitCancellation()

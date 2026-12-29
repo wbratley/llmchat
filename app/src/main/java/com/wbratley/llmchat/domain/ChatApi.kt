@@ -22,12 +22,27 @@ sealed class ChatEvent {
      */
     data class SearchStarted(val query: String, val kind: ToolKind) : ChatEvent()
 
+    /**
+     * A complete native tool call the model made (OpenAI function calling),
+     * emitted before [Done] when the server reports `finish_reason:
+     * "tool_calls"`. The repository executes it and re-invokes the model.
+     */
+    data class ToolCall(val id: String, val name: String, val argumentsJson: String) : ChatEvent()
+
     /** The request failed; [message] is a human-readable description. */
     data class Error(val message: String) : ChatEvent()
 }
 
-/** A request to stream a chat completion. */
-data class ChatRequest(val model: String, val messages: List<ChatMessage>)
+/**
+ * A request to stream a chat completion. With [tools] the server is asked to
+ * let the model call them natively (OpenAI function calling); empty means the
+ * app's text protocol (fenced blocks in the content) is used instead.
+ */
+data class ChatRequest(
+    val model: String,
+    val messages: List<ChatMessage>,
+    val tools: List<ToolDefinition> = emptyList()
+)
 
 /**
  * Transport to an OpenAI-compatible chat completions server.

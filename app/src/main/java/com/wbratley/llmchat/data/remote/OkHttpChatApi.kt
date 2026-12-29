@@ -30,7 +30,7 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
     override fun stream(settings: ServerSettings, request: ChatRequest): Flow<ChatEvent> = callbackFlow {
         val body = wireJson.encodeToString(
             WireRequest.serializer(),
-            WireRequest.from(request, settings.serverToolCalls)
+            WireRequest.from(request)
         )
         val httpRequest = Request.Builder()
             .url("${settings.serverUrl.trimEnd('/')}/v1/chat/completions")
@@ -69,6 +69,7 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
         }
 
         val parser = SseParser()
+        val toolCalls = ToolCallAccumulator()
         try {
             var streamEnded = false
             outer@ while (!streamEnded) {
@@ -81,13 +82,17 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
                     }
                 } ?: break
                 for (payload in parser.addChunk(chunk)) {
-                    streamEnded = !handleData(payload)
+                    streamEnded = !handleData(payload, toolCalls)
                     if (streamEnded) break@outer
                 }
             }
             for (payload in parser.flush()) {
-                if (!handleData(payload)) break
+                if (!handleData(payload, toolCalls)) {
+                    streamEnded = true
+                    break
+                }
             }
+            if (!streamEnded) finishStream(toolCalls) // EOF without [DONE]
         } catch (e: CancellationException) {
             // Stop button / app background: propagate cancellation; caller
             // (repository) persists the partial answer.
@@ -132,10 +137,16 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
     private fun Request.Builder.authenticated(apiKey: String?): Request.Builder =
         apply { if (apiKey != null) header("Authorization", "Bearer $apiKey") }
 
+    /** Ends the stream: any native tool calls first, then exactly one [ChatEvent.Done]. */
+    private suspend fun ProducerScope<ChatEvent>.finishStream(toolCalls: ToolCallAccumulator) {
+        toolCalls.complete().forEach { send(it) }
+        send(ChatEvent.Done)
+    }
+
     /** @return true to keep reading, false to stop the stream. */
-    private suspend fun ProducerScope<ChatEvent>.handleData(data: String): Boolean {
+    private suspend fun ProducerScope<ChatEvent>.handleData(data: String, toolCalls: ToolCallAccumulator): Boolean {
         if (data == DONE) {
-            send(ChatEvent.Done)
+            finishStream(toolCalls)
             return false
         }
         val chunk = try {
@@ -144,9 +155,11 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
             send(ChatEvent.Error("Malformed server response: ${e.message}"))
             return false
         }
-        val delta = chunk.choices.firstOrNull()?.delta
+        val choice = chunk.choices.firstOrNull()
+        val delta = choice?.delta
         if (delta?.content != null) send(ChatEvent.Token(delta.content))
         if (delta?.reasoning != null) send(ChatEvent.Thinking(delta.reasoning))
+        toolCalls.add(delta?.toolCalls)
         return true
     }
 
@@ -165,5 +178,30 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
         const val DONE = "[DONE]"
         const val CHUNK_BYTES = 8192
         const val MAX_ERROR_CHARS = 500
+    }
+}
+
+/**
+ * Assembles streamed `tool_calls` deltas into complete calls: the first
+ * delta for an index carries the id and function name, later ones append
+ * argument fragments (OpenAI streaming shape; llama.cpp emits the same).
+ */
+internal class ToolCallAccumulator {
+    private class Slot(var id: String?, var name: String, val arguments: StringBuilder = StringBuilder())
+
+    private val slots = sortedMapOf<Int, Slot>()
+
+    fun add(deltas: List<WireToolCallDelta>?) {
+        deltas?.forEach { d ->
+            val slot = slots.getOrPut(d.index) { Slot(null, "") }
+            d.id?.let { slot.id = it }
+            d.function?.name?.let { slot.name = it }
+            slot.arguments.append(d.function?.arguments.orEmpty())
+        }
+    }
+
+    /** The complete calls, in index order; empty when the model made none. */
+    fun complete(): List<ChatEvent.ToolCall> = slots.map { (index, slot) ->
+        ChatEvent.ToolCall(slot.id ?: "call_$index", slot.name, slot.arguments.toString())
     }
 }
