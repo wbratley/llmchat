@@ -28,6 +28,8 @@ data class SettingsState(
     val url: String = "",
     val model: String = "",
     val apiKey: String = "",
+    /** The server parses native tool calls; off = the app sends tool_choice=none. */
+    val serverToolCalls: Boolean = false,
     /** Normalized URL; null while the field is unusable. */
     val normalizedUrl: String? = null,
     val test: TestState = TestState.Idle,
@@ -64,6 +66,7 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
                     url = saved.serverUrl,
                     model = saved.model,
                     apiKey = saved.apiKey.orEmpty(),
+                    serverToolCalls = saved.serverToolCalls,
                     normalizedUrl = ServerSettings.normalizeUrl(saved.serverUrl),
                     searchUrl = savedSearch.endpoint,
                     newsUrl = savedSearch.newsEndpoint,
@@ -94,6 +97,10 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
 
     fun onApiKeyChange(apiKey: String) {
         _state.update { applyDirty(it.copy(apiKey = apiKey)) }
+    }
+
+    fun onServerToolCallsChange(serverToolCalls: Boolean) {
+        _state.update { applyDirty(it.copy(serverToolCalls = serverToolCalls)) }
     }
 
     fun onSearchUrlChange(searchUrl: String) {
@@ -137,6 +144,7 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         val url: String,
         val model: String,
         val apiKey: String,
+        val serverToolCalls: Boolean,
         val searchUrl: String,
         val newsUrl: String,
         val searchMaxResults: String,
@@ -148,6 +156,7 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
                 s.url,
                 s.model,
                 s.apiKey,
+                s.serverToolCalls,
                 s.searchUrl,
                 s.newsUrl,
                 s.searchMaxResults,
@@ -157,13 +166,14 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         }
     }
 
-    private var baseline: Baseline = Baseline("", "", "", "", "", "", "", "")
+    private var baseline: Baseline = Baseline("", "", "", false, "", "", "", "", "")
 
     /** Recomputes [SettingsState.dirty] against the last loaded/saved values. */
     private fun applyDirty(s: SettingsState): SettingsState = s.copy(
         dirty = s.url != baseline.url ||
             s.model != baseline.model ||
             s.apiKey != baseline.apiKey ||
+            s.serverToolCalls != baseline.serverToolCalls ||
             s.searchUrl != baseline.searchUrl ||
             s.newsUrl != baseline.newsUrl ||
             s.searchMaxResults != baseline.searchMaxResults ||
@@ -180,7 +190,7 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         }
         _state.update { it.copy(test = TestState.Testing) }
         viewModelScope.launch {
-            val settings = ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() })
+            val settings = ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() }, s.serverToolCalls)
             val result = runCatching { chatApi.fetchModels(settings) }
             _state.update {
                 it.copy(
@@ -199,7 +209,9 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         // Never persist an unusable tool endpoint silently.
         if (s.searchUrlIssue != null || s.newsUrlIssue != null) return
         viewModelScope.launch {
-            settingsStore.save(ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() }))
+            settingsStore.save(
+                ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() }, s.serverToolCalls)
+            )
             settingsStore.saveSearch(
                 SearchSettings(
                     endpoint = s.searchUrl.trim(),

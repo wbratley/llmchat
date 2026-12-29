@@ -5,7 +5,9 @@ import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EncryptedSettingsStoreTest {
@@ -19,14 +21,14 @@ class EncryptedSettingsStoreTest {
         assertEquals(BuildConfig.DEFAULT_SERVER_URL, settings.serverUrl)
         assertEquals(BuildConfig.DEFAULT_MODEL, settings.model)
         assertNull(settings.apiKey)
+        assertFalse(settings.serverToolCalls)
     }
 
     @Test
     fun savedSettingsSurviveReload() = runTest {
         val prefs = FakeSharedPreferences()
         val store = EncryptedSettingsStore(prefs)
-        val settings = ServerSettings("http://10.0.0.5:8080", "some-model", "secret")
-        store.save(settings)
+        store.save(ServerSettings("http://10.0.0.5:8080", "some-model", "secret", serverToolCalls = true))
 
         // A fresh store instance (simulating an app restart) over the same
         // underlying preferences.
@@ -35,6 +37,11 @@ class EncryptedSettingsStoreTest {
         assertEquals("http://10.0.0.5:8080", reloaded.serverUrl)
         assertEquals("some-model", reloaded.model)
         assertEquals("secret", reloaded.apiKey)
+        assertTrue(reloaded.serverToolCalls)
+
+        // Flipping the flag back off must also persist.
+        store.save(reloaded.copy(serverToolCalls = false))
+        assertFalse(EncryptedSettingsStore(prefs).load().serverToolCalls)
     }
 
     @Test

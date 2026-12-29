@@ -22,11 +22,22 @@ internal val wireJson: Json = Json {
 
 /** OpenAI chat-completions request body (always sent, stream=true). */
 @Serializable
-data class WireRequest(val model: String, val messages: List<WireMessage>, val stream: Boolean = true) {
+data class WireRequest(
+    val model: String,
+    val messages: List<WireMessage>,
+    val stream: Boolean = true,
+    /**
+     * `"none"` tells the server not to parse native tool calls (off by
+     * default); null (omitted from the wire, `explicitNulls=false`) when the
+     * server is expected to parse them itself.
+     */
+    @SerialName("tool_choice") val toolChoice: String? = null
+) {
     companion object {
-        fun from(request: ChatRequest): WireRequest = WireRequest(
+        fun from(request: ChatRequest, serverToolCalls: Boolean = false): WireRequest = WireRequest(
             model = request.model,
-            messages = request.messages.map(WireMessage::from)
+            messages = request.messages.map(WireMessage::from),
+            toolChoice = if (serverToolCalls) null else "none"
         )
     }
 }

@@ -30,7 +30,7 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
     override fun stream(settings: ServerSettings, request: ChatRequest): Flow<ChatEvent> = callbackFlow {
         val body = wireJson.encodeToString(
             WireRequest.serializer(),
-            WireRequest.from(request)
+            WireRequest.from(request, settings.serverToolCalls)
         )
         val httpRequest = Request.Builder()
             .url("${settings.serverUrl.trimEnd('/')}/v1/chat/completions")

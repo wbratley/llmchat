@@ -27,7 +27,8 @@ class EncryptedSettingsStore(private val prefs: SharedPreferences) : SettingsSto
         ServerSettings(
             serverUrl = prefs.getString(KEY_URL, null) ?: BuildConfig.DEFAULT_SERVER_URL,
             model = prefs.getString(KEY_MODEL, null) ?: BuildConfig.DEFAULT_MODEL,
-            apiKey = prefs.getString(KEY_API_KEY, null)
+            apiKey = prefs.getString(KEY_API_KEY, null),
+            serverToolCalls = prefs.getBoolean(KEY_SERVER_TOOL_CALLS, false)
         )
     }
 
@@ -37,6 +38,7 @@ class EncryptedSettingsStore(private val prefs: SharedPreferences) : SettingsSto
                 .putString(KEY_URL, settings.serverUrl)
                 .putString(KEY_MODEL, settings.model)
                 .putString(KEY_API_KEY, settings.apiKey)
+                .putBoolean(KEY_SERVER_TOOL_CALLS, settings.serverToolCalls)
                 .apply()
         }
     }
@@ -74,6 +76,7 @@ class EncryptedSettingsStore(private val prefs: SharedPreferences) : SettingsSto
         const val KEY_URL = "server_url"
         const val KEY_MODEL = "model"
         const val KEY_API_KEY = "api_key"
+        const val KEY_SERVER_TOOL_CALLS = "server_tool_calls"
         const val KEY_SEARCH_URL = "search_url"
         const val KEY_SEARCH_MAX = "search_max_results"
         const val KEY_SEARCH_ALLOW = "search_allow_domains"

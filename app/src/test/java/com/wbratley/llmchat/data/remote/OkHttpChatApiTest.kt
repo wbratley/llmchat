@@ -176,10 +176,22 @@ class OkHttpChatApiTest {
         val recorded = server.takeRequest()
         assertEquals("POST", recorded.method)
         assertEquals("/v1/chat/completions", recorded.target)
+        // Default settings send tool_choice=none so the server's native
+        // tool-call parser cannot intercept the fenced protocol.
         assertEquals(
-            """{"model":"model-x","messages":[{"role":"user","content":"hello there"}],"stream":true}""",
+            """{"model":"model-x","messages":[{"role":"user","content":"hello there"}],"stream":true,"tool_choice":"none"}""",
             recorded.body!!.utf8()
         )
+    }
+
+    @Test
+    fun toolChoiceIsOmittedWhenServerToolCalls() = runTest {
+        server.enqueue(MockResponse.Builder().body(streamBody("""{"content":"ok"}""")).build())
+
+        api.stream(realSettings().copy(serverToolCalls = true), request("hi")).toList()
+
+        val body = server.takeRequest().body!!.utf8()
+        assertTrue(!body.contains("tool_choice"))
     }
 
     @Test
@@ -203,7 +215,7 @@ class OkHttpChatApiTest {
         assertEquals(
             """{"model":"model-x","messages":[{"role":"user","content":[{"type":"text","text":"see"},""" +
                 """{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AAA"}}]}],""" +
-                """"stream":true}""",
+                """"stream":true,"tool_choice":"none"}""",
             server.takeRequest().body!!.utf8()
         )
     }
@@ -234,7 +246,7 @@ class OkHttpChatApiTest {
                 """{"role":"user","content":[{"type":"text","text":"hi"},""" +
                 """{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AAA"}}]},""" +
                 """{"role":"assistant","content":"earlier reply"}],""" +
-                """"stream":true}""",
+                """"stream":true,"tool_choice":"none"}""",
             server.takeRequest().body!!.utf8()
         )
     }
