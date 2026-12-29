@@ -3,6 +3,7 @@ package com.wbratley.llmchat
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavType
@@ -20,6 +21,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Explicit edge-to-edge (enforced anyway on Android 15+ for targetSdk
+        // 35): the screens consume the IME insets so the composer stays
+        // visible above the keyboard.
+        enableEdgeToEdge()
         setContent {
             MaterialTheme {
                 llmChatApp()

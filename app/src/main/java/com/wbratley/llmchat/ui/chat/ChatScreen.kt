@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -139,7 +141,16 @@ fun chatScreen(viewModel: ChatViewModel = hiltViewModel(), onBack: () -> Unit) {
             )
         }
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        // consumeWindowInsets(padding) before imePadding(): the Scaffold's
+        // padding may already include the IME inset; this way the composer
+        // clears the keyboard exactly once (edge-to-edge, Android 15+).
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding()
+        ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -151,7 +162,6 @@ fun chatScreen(viewModel: ChatViewModel = hiltViewModel(), onBack: () -> Unit) {
                     messageRow(
                         message = message,
                         isTrailing = state.generating.not() && message == state.messages.lastOrNull(),
-                        streamingError = state.error,
                         onRetry = viewModel::retryLast
                     )
                 }
@@ -217,8 +227,12 @@ private fun visibleMessages(state: ChatState): List<ChatMessage> {
     }
 }
 
+/**
+ * A persisted message bubble. A failed reply shows the reason that was
+ * stored with it (not whatever the latest stream reported).
+ */
 @Composable
-private fun messageRow(message: ChatMessage, isTrailing: Boolean, streamingError: String?, onRetry: () -> Unit) {
+private fun messageRow(message: ChatMessage, isTrailing: Boolean, onRetry: () -> Unit) {
     val isUser = message.role == MessageRole.USER
     val backgroundColor = if (isUser) {
         MaterialTheme.colorScheme.primaryContainer
@@ -268,7 +282,7 @@ private fun messageRow(message: ChatMessage, isTrailing: Boolean, streamingError
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = streamingError ?: "Failed",
+                        text = message.error ?: "Failed",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
