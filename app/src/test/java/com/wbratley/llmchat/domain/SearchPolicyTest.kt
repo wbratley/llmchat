@@ -1,6 +1,7 @@
 package com.wbratley.llmchat.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SearchPolicyTest {
@@ -76,5 +77,49 @@ class SearchPolicyTest {
             listOf(r("http://intranet.lan/wiki"), r("http://public.net/x"))
         )
         assertEquals(listOf("http://public.net/x"), out.map { it.url })
+    }
+
+    @Test
+    fun configuredListsAreNormalisedOnConstruction() {
+        val out = SearchPolicy(
+            setOf("Example.Com", "https://sub.example.com:8080/news"),
+            setOf("BBC.CO.UK", "https://blocked.net:443/x")
+        ).filter(
+            listOf(
+                r("https://example.com/a"),
+                r("https://sub.example.com/b"),
+                r("https://bbc.co.uk/c"),
+                r("https://sub.bbc.co.uk/d"),
+                r("https://blocked.net/e"),
+                r("https://other.io/f")
+            )
+        )
+        // Case-insensitive, scheme/port/path stripped; allow-list active so
+        // "other.io" is dropped despite being unblocked.
+        assertEquals(
+            listOf("https://example.com/a", "https://sub.example.com/b"),
+            out.map { it.url }
+        )
+    }
+
+    @Test
+    fun blankAndHostlessEntriesAreDropped() {
+        val out = SearchPolicy(
+            setOf("", "  ", "//", "http://:8080", "/path"),
+            setOf("https://:80")
+        ).filter(listOf(r("https://a.example/")))
+        // The allow-list is empty after normalisation: everything valid passes.
+        assertEquals(listOf("https://a.example/"), out.map { it.url })
+    }
+
+    @Test
+    fun normalizeDomainStripsSchemePathPortAndCase() {
+        assertEquals("bbc.co.uk", SearchPolicy.normalizeDomain("https://BBC.co.uk/news"))
+        assertEquals("bbc.co.uk", SearchPolicy.normalizeDomain("bbc.co.uk:443"))
+        assertEquals("bbc.co.uk", SearchPolicy.normalizeDomain("BBC.co.uk."))
+        assertEquals("192.168.8.184", SearchPolicy.normalizeDomain("192.168.8.184"))
+        assertNull(SearchPolicy.normalizeDomain(""))
+        assertNull(SearchPolicy.normalizeDomain("http://:8080"))
+        assertNull(SearchPolicy.normalizeDomain("/path"))
     }
 }

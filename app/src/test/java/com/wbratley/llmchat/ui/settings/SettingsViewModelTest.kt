@@ -163,4 +163,32 @@ class SettingsViewModelTest {
         assertEquals(listOf("example.com", "wikipedia.org"), search.allowedDomains)
         assertEquals(listOf("bad.example"), search.blockedDomains)
     }
+
+    @Test
+    fun saveNormalisesDomainLists() {
+        val store = FakeStore()
+        val vm = SettingsViewModel(store, FakeApi())
+        vm.onUrlChange("http://llama:8080")
+        vm.onSearchAllowDomainsChange("BBC.CO.UK, https://x.example:8080/news, ")
+        vm.onSearchBlockDomainsChange("bad.example")
+        vm.save()
+
+        val search = (store as FakeStore).storedSearch!!
+        assertEquals(listOf("bbc.co.uk", "x.example"), search.allowedDomains)
+        assertEquals(listOf("bad.example"), search.blockedDomains)
+    }
+
+    @Test
+    fun domainIssuesAreFlaggedInline() {
+        val vm = SettingsViewModel(FakeStore(), FakeApi())
+        vm.onSearchAllowDomainsChange("ok.example, http://:8080, ")
+        assertEquals(listOf("http://:8080"), vm.state.value.allowDomainIssues)
+
+        vm.onSearchAllowDomainsChange("ok.example, other.org")
+        assertTrue(vm.state.value.allowDomainIssues.isEmpty())
+
+        vm.onSearchBlockDomainsChange("/path, BBC.co.uk")
+        assertEquals(listOf("/path"), vm.state.value.blockDomainIssues)
+        assertTrue(vm.state.value.allowDomainIssues.isEmpty())
+    }
 }

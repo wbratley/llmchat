@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.wbratley.llmchat.domain.ChatApi
+import com.wbratley.llmchat.domain.SearchPolicy
+import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
 import com.wbratley.llmchat.domain.SettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -33,7 +35,11 @@ data class SettingsState(
     val newsUrl: String = "",
     val searchMaxResults: String = "5",
     val searchAllowDomains: String = "",
-    val searchBlockDomains: String = ""
+    val searchBlockDomains: String = "",
+    /** Entries in the allow field that have no host (inline validation). */
+    val allowDomainIssues: List<String> = emptyList(),
+    /** Entries in the block field that have no host (inline validation). */
+    val blockDomainIssues: List<String> = emptyList()
 )
 
 @HiltViewModel
@@ -56,7 +62,11 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
                 newsUrl = savedSearch.newsEndpoint,
                 searchMaxResults = savedSearch.maxResults.toString(),
                 searchAllowDomains = savedSearch.allowedDomains.joinToString(", "),
-                searchBlockDomains = savedSearch.blockedDomains.joinToString(", ")
+                searchBlockDomains = savedSearch.blockedDomains.joinToString(", "),
+                // Legacy values saved before normalisation may still carry
+                // schemes/paths; flag them until re-saved.
+                allowDomainIssues = domainIssues(savedSearch.allowedDomains),
+                blockDomainIssues = domainIssues(savedSearch.blockedDomains)
             )
         }
     }
@@ -88,11 +98,21 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
     }
 
     fun onSearchAllowDomainsChange(searchAllowDomains: String) {
-        _state.update { it.copy(searchAllowDomains = searchAllowDomains) }
+        _state.update {
+            it.copy(
+                searchAllowDomains = searchAllowDomains,
+                allowDomainIssues = domainIssues(splitDomains(searchAllowDomains))
+            )
+        }
     }
 
     fun onSearchBlockDomainsChange(searchBlockDomains: String) {
-        _state.update { it.copy(searchBlockDomains = searchBlockDomains) }
+        _state.update {
+            it.copy(
+                searchBlockDomains = searchBlockDomains,
+                blockDomainIssues = domainIssues(splitDomains(searchBlockDomains))
+            )
+        }
     }
 
     fun testConnection() {
@@ -122,17 +142,23 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         val url = ServerSettings.normalizeUrl(s.url) ?: return
         settingsStore.save(ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() }))
         settingsStore.saveSearch(
-            com.wbratley.llmchat.domain.SearchSettings(
+            SearchSettings(
                 endpoint = s.searchUrl.trim(),
                 maxResults = s.searchMaxResults.trim().toIntOrNull()?.coerceIn(1, 20) ?: 5,
-                allowedDomains = splitDomains(s.searchAllowDomains),
-                blockedDomains = splitDomains(s.searchBlockDomains),
+                // Entries that normalise to a bare host; hostless entries
+                // are dropped (flagged inline while editing).
+                allowedDomains = splitDomains(s.searchAllowDomains).mapNotNull { SearchPolicy.normalizeDomain(it) },
+                blockedDomains = splitDomains(s.searchBlockDomains).mapNotNull { SearchPolicy.normalizeDomain(it) },
                 newsEndpoint = s.newsUrl.trim()
             )
         )
     }
 
     private fun splitDomains(raw: String): List<String> = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** Entries without a bare host (e.g. `http://:8080`) cannot be normalised. */
+    private fun domainIssues(entries: List<String>): List<String> =
+        entries.filter { SearchPolicy.normalizeDomain(it) == null }
 
     companion object {
         fun create(settingsStore: SettingsStore, chatApi: ChatApi): ViewModelProvider.Factory =

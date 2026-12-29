@@ -47,17 +47,25 @@ class FakeSharedPreferences : SharedPreferences {
         override fun putStringSet(key: String, values: MutableSet<String>?): SharedPreferences.Editor =
             throw UnsupportedOperationException("not used in tests")
 
-        override fun putInt(key: String, value: Int): SharedPreferences.Editor =
-            throw UnsupportedOperationException("not used in tests")
+        override fun putInt(key: String, value: Int): SharedPreferences.Editor {
+            store.values[key] = value
+            return this
+        }
 
-        override fun putLong(key: String, value: Long): SharedPreferences.Editor =
-            throw UnsupportedOperationException("not used in tests")
+        override fun putLong(key: String, value: Long): SharedPreferences.Editor {
+            store.values[key] = value
+            return this
+        }
 
-        override fun putFloat(key: String, value: Float): SharedPreferences.Editor =
-            throw UnsupportedOperationException("not used in tests")
+        override fun putFloat(key: String, value: Float): SharedPreferences.Editor {
+            store.values[key] = value
+            return this
+        }
 
-        override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor =
-            throw UnsupportedOperationException("not used in tests")
+        override fun putBoolean(key: String, value: Boolean): SharedPreferences.Editor {
+            store.values[key] = value
+            return this
+        }
 
         override fun remove(key: String): SharedPreferences.Editor {
             store.values.remove(key)

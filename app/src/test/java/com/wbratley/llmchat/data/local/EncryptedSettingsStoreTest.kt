@@ -1,6 +1,7 @@
 package com.wbratley.llmchat.data.local
 
 import com.wbratley.llmchat.BuildConfig
+import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -60,5 +61,24 @@ class EncryptedSettingsStoreTest {
         assertEquals("http://b", reloaded.serverUrl)
         assertEquals("m2", reloaded.model)
         assertNull(reloaded.apiKey)
+    }
+
+    @Test
+    fun saveSearchNormalisesDomainLists() {
+        val prefs = FakeSharedPreferences()
+        val store = EncryptedSettingsStore(prefs)
+        store.saveSearch(
+            SearchSettings(
+                "http://s",
+                5,
+                listOf("BBC.co.uk", "https://x.example:8080/news", ""),
+                listOf("  ", "http://:8080")
+            )
+        )
+
+        val reloaded = EncryptedSettingsStore(prefs).loadSearch()
+
+        assertEquals(listOf("bbc.co.uk", "x.example"), reloaded.allowedDomains)
+        assertEquals(emptyList<String>(), reloaded.blockedDomains)
     }
 }

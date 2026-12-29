@@ -2,6 +2,7 @@ package com.wbratley.llmchat.data.local
 
 import android.content.SharedPreferences
 import com.wbratley.llmchat.BuildConfig
+import com.wbratley.llmchat.domain.SearchPolicy
 import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
 import com.wbratley.llmchat.domain.SettingsStore
@@ -38,11 +39,15 @@ class EncryptedSettingsStore(private val prefs: SharedPreferences) : SettingsSto
     )
 
     override fun saveSearch(search: SearchSettings) {
+        // Normalise on save (lower-case, host only) so the stored lists
+        // never depend on how the user typed the entries.
+        val allowed = search.allowedDomains.mapNotNull { SearchPolicy.normalizeDomain(it) }
+        val blocked = search.blockedDomains.mapNotNull { SearchPolicy.normalizeDomain(it) }
         prefs.edit()
             .putString(KEY_SEARCH_URL, search.endpoint)
             .putInt(KEY_SEARCH_MAX, search.maxResults)
-            .putString(KEY_SEARCH_ALLOW, search.allowedDomains.joinToString(","))
-            .putString(KEY_SEARCH_BLOCK, search.blockedDomains.joinToString(","))
+            .putString(KEY_SEARCH_ALLOW, allowed.joinToString(","))
+            .putString(KEY_SEARCH_BLOCK, blocked.joinToString(","))
             .putString(KEY_NEWS_URL, search.newsEndpoint)
             .apply()
     }

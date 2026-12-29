@@ -26,6 +26,21 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
+/**
+ * Inline validation under the domain fields: entries that have no host
+ * (e.g. `http://:8080`) are dropped on save, so say so while editing.
+ */
+@Composable
+private fun domainIssuesText(issues: List<String>) {
+    if (issues.isEmpty()) return
+    Text(
+        text = "Not domain names: ${issues.joinToString(", ")}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun settingsScreen(viewModel: SettingsViewModel = hiltViewModel(), onBack: () -> Unit) {
@@ -121,6 +136,7 @@ fun settingsScreen(viewModel: SettingsViewModel = hiltViewModel(), onBack: () ->
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            domainIssuesText(state.allowDomainIssues)
             OutlinedTextField(
                 value = state.searchBlockDomains,
                 onValueChange = viewModel::onSearchBlockDomainsChange,
@@ -128,6 +144,7 @@ fun settingsScreen(viewModel: SettingsViewModel = hiltViewModel(), onBack: () ->
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            domainIssuesText(state.blockDomainIssues)
 
             Button(
                 onClick = viewModel::testConnection,

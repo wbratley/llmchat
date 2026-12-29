@@ -59,8 +59,15 @@ data class SearchSettings(
  * Domain allow/block filtering for search results, applied before the
  * results reach the model. Matching is exact-host or subdomain (suffix)
  * match on the lower-case host; an empty allow-list allows everything.
+ *
+ * Configured entries are normalised on construction (lower-cased,
+ * scheme/path/port stripped, blanks dropped) so `BBC.co.uk` matches
+ * `bbc.co.uk` and `https://bbc.co.uk/` is treated as `bbc.co.uk`.
  */
-class SearchPolicy(private val allowedDomains: Set<String>, private val blockedDomains: Set<String>) {
+class SearchPolicy(allowedDomains: Collection<String> = emptyList(), blockedDomains: Collection<String> = emptyList()) {
+    private val allowedDomains: Set<String> = normalised(allowedDomains)
+    private val blockedDomains: Set<String> = normalised(blockedDomains)
+
     fun filter(results: List<SearchResult>): List<SearchResult> = results.filter { hostAllowed(host(it.url)) }
 
     private fun hostAllowed(host: String?): Boolean {
@@ -74,4 +81,24 @@ class SearchPolicy(private val allowedDomains: Set<String>, private val blockedD
         require(url.startsWith("http://") || url.startsWith("https://"))
         url.substringAfter("://").substringBefore('/').substringBefore(':').lowercase()
     }.getOrNull()
+
+    private fun normalised(entries: Collection<String>): Set<String> =
+        entries.mapNotNull { normalizeDomain(it) }.toSet()
+
+    companion object {
+        /**
+         * Normalises a user-entered domain entry: trims, lower-cases, strips
+         * a scheme, path, query and port, and a trailing dot.
+         *
+         * @return the bare host, or null when the entry has no host (blank,
+         *         `http://:8080`, `/path`, …).
+         */
+        fun normalizeDomain(raw: String): String? {
+            var host = raw.trim().lowercase()
+            if (host.isEmpty()) return null
+            if (host.contains("://")) host = host.substringAfter("://")
+            host = host.substringBefore('/').substringBefore('?').substringBefore(':').trimEnd('.')
+            return host.takeIf { it.isNotEmpty() }
+        }
+    }
 }
