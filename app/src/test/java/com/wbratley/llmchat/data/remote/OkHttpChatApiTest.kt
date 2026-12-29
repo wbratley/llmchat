@@ -158,8 +158,17 @@ class OkHttpChatApiTest {
         assertTrue(error.message.contains("Cannot reach server"))
     }
 
+    private fun message(role: MessageRole, vararg parts: ContentPart): ChatMessage = ChatMessage(
+        id = 0,
+        sessionId = 1,
+        role = role,
+        parts = parts.toList(),
+        reasoning = null,
+        createdAt = 0
+    )
+
     @Test
-    fun requestBodyHasModelMessagesAndStream() = runTest {
+    fun requestBodyIsExactForSingleTextMessage() = runTest {
         server.enqueue(MockResponse.Builder().body(streamBody("""{"content":"ok"}""")).build())
 
         api.stream(realSettings(), request("hello there")).toList()
@@ -167,38 +176,67 @@ class OkHttpChatApiTest {
         val recorded = server.takeRequest()
         assertEquals("POST", recorded.method)
         assertEquals("/v1/chat/completions", recorded.target)
-        val body = recorded.body!!.utf8()
-        assertTrue(body.contains("\"model\":\"model-x\""))
-        assertTrue(body.contains("\"stream\":true"))
-        assertTrue(body.contains("\"role\":\"user\""))
-        assertTrue(body.contains("hello there"))
+        assertEquals(
+            """{"model":"model-x","messages":[{"role":"user","content":"hello there"}],"stream":true}""",
+            recorded.body!!.utf8()
+        )
     }
 
     @Test
-    fun imagePartSerializesAsImageUrlDataUrl() = runTest {
+    fun imagePartSerialisesAsImageUrlArray() = runTest {
         server.enqueue(MockResponse.Builder().body(streamBody("""{"content":"ok"}""")).build())
 
-        val image = ContentPart.Image("data:image/jpeg;base64,AAA", "image/jpeg", 10, 20)
         api.stream(
             realSettings(),
             ChatRequest(
                 model = "model-x",
                 messages = listOf(
-                    ChatMessage(
-                        id = 0,
-                        sessionId = 1,
-                        role = MessageRole.USER,
-                        parts = listOf(ContentPart.Text("see"), image),
-                        reasoning = null,
-                        createdAt = 0
+                    message(
+                        MessageRole.USER,
+                        ContentPart.Text("see"),
+                        ContentPart.Image("data:image/jpeg;base64,AAA", "image/jpeg", 10, 20)
                     )
                 )
             )
         ).toList()
 
-        val body = server.takeRequest().body!!.utf8()
-        assertTrue(body.contains("\"type\":\"image_url\""))
-        assertTrue(body.contains("data:image/jpeg;base64,AAA"))
+        assertEquals(
+            """{"model":"model-x","messages":[{"role":"user","content":[{"type":"text","text":"see"},""" +
+                """{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AAA"}}]}],""" +
+                """"stream":true}""",
+            server.takeRequest().body!!.utf8()
+        )
+    }
+
+    @Test
+    fun systemAndAssistantContentAreAlwaysPlainStrings() = runTest {
+        server.enqueue(MockResponse.Builder().body(streamBody("""{"content":"ok"}""")).build())
+
+        api.stream(
+            realSettings(),
+            ChatRequest(
+                model = "model-x",
+                messages = listOf(
+                    message(MessageRole.SYSTEM, ContentPart.Text("You are a parrot.")),
+                    message(
+                        MessageRole.USER,
+                        ContentPart.Text("hi"),
+                        ContentPart.Image("data:image/jpeg;base64,AAA", "image/jpeg", 10, 20)
+                    ),
+                    message(MessageRole.ASSISTANT, ContentPart.Text("earlier reply"))
+                )
+            )
+        ).toList()
+
+        assertEquals(
+            """{"model":"model-x","messages":[""" +
+                """{"role":"system","content":"You are a parrot."},""" +
+                """{"role":"user","content":[{"type":"text","text":"hi"},""" +
+                """{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AAA"}}]},""" +
+                """{"role":"assistant","content":"earlier reply"}],""" +
+                """"stream":true}""",
+            server.takeRequest().body!!.utf8()
+        )
     }
 
     @Test

@@ -311,4 +311,108 @@ class WebToolDetectorTest {
         assertTrue(WebToolDetector.NATIVE_OPEN.contains("tool_call"))
         assertEquals("</" + WebToolDetector.NATIVE_OPEN.drop(1), WebToolDetector.NATIVE_CLOSE)
     }
+
+    // --- bare JSON: what llama.cpp's tool-call parser leaks when it intercepts the native block ---
+
+    /** The shape the server returned for 3/3 news questions with the app's protocol prompt. */
+    @Test
+    fun bareJsonWholeReply_yieldsCallAndNoText() {
+        val out = outputs("{\"top", "ic\": \"\", \"limit\": 1}")
+
+        assertEquals("", textOf(out))
+        val call = callOf(out)
+        assertEquals(ToolKind.NEWS, call?.kind)
+        assertEquals("", call?.query)
+        assertEquals(1, call?.maxResults)
+        assertEquals(WebToolDetector.Outcome.Complete, detector.outcome)
+    }
+
+    @Test
+    fun bareJsonAfterPreamble_yieldsTextThenCall() {
+        val out = outputs("Sure, looking.\n{\"query\": \"x\", \"max_res", "ults\": 2}")
+
+        assertEquals("Sure, looking.\n", textOf(out))
+        val call = callOf(out)
+        assertEquals(ToolKind.SEARCH, call?.kind)
+        assertEquals("x", call?.query)
+        assertEquals(2, call?.maxResults)
+    }
+
+    @Test
+    fun bareCanonicalNameArguments_isCall() {
+        val out = outputs("{\"name\": \"news\", \"arguments\": {\"topic\": \"t\", \"limit\": 2}}")
+
+        assertEquals("t", callOf(out)?.query)
+        assertEquals(2, callOf(out)?.maxResults)
+    }
+
+    @Test
+    fun bareJsonWithBracesInsideStrings_closesOnTheRightBrace() {
+        val out = outputs("{\"query\": \"a } b { \\\" c\", \"max_results\": 1}")
+
+        assertEquals("a } b { \" c", callOf(out)?.query)
+        assertEquals("", textOf(out))
+    }
+
+    @Test
+    fun bareJsonWithOtherKeys_isJustText() {
+        val out = outputs("Example:\n{\"name\": \"Alice\", \"age\": 30}\nDone.")
+
+        assertEquals("Example:\n{\"name\": \"Alice\", \"age\": 30}\nDone.", textOf(out))
+        assertEquals(null, callOf(out))
+        assertEquals(WebToolDetector.Outcome.Complete, detector.outcome)
+    }
+
+    @Test
+    fun bareJsonWithExtraProtocolKey_isJustText() {
+        val out = outputs("{\"topic\": \"a\", \"limit\": 3, \"extra\": true}")
+
+        assertEquals("{\"topic\": \"a\", \"limit\": 3, \"extra\": true}", textOf(out))
+    }
+
+    @Test
+    fun bareJsonUnclosedAtStreamEnd_isReleasedAsText() {
+        outputs("{\"topic\": \"b")
+
+        assertEquals("{\"topic\": \"b", detector.finish().single().let { (it as WebToolDetector.Output.Text).text })
+        assertEquals(WebToolDetector.Outcome.Complete, detector.outcome)
+    }
+
+    @Test
+    fun bareJsonTooLong_isReleasedAsText() {
+        val long = "{\"topic\": \"" + "x".repeat(3000)
+        val out = outputs(long)
+
+        assertTrue(textOf(out).startsWith("{\"topic\": \"xxxx"))
+        assertEquals(WebToolDetector.Outcome.Complete, detector.outcome)
+    }
+
+    /** Parser swallowed the opening tag only: name line and close tag leak as text, the call still runs. */
+    @Test
+    fun bareJsonBetweenLeakedTagLines_callStillRuns() {
+        val out = outputs("news\n{\"topic\": \"\"}\n</news>")
+
+        assertEquals("", callOf(out)?.query)
+        assertEquals("news\n\n</news>", textOf(out))
+    }
+
+    // --- finish(): a native block left open by the server's parser is still a call ---
+
+    @Test
+    fun nativeBlockUnclosedButParses_isCallAtFinish() {
+        outputs("${WebToolDetector.NATIVE_OPEN}\nnews\n{\"topic\": \"\"}")
+
+        val call = detector.finish().filterIsInstance<WebToolDetector.Output.ToolCall>().single()
+        assertEquals(ToolKind.NEWS, call.kind)
+        assertEquals(5, call.maxResults)
+        assertEquals(WebToolDetector.Outcome.Complete, detector.outcome)
+    }
+
+    @Test
+    fun fencedBlockUnclosedAtFinish_staysMalformed() {
+        outputs("```search\n{\"query\": \"q\"")
+
+        assertEquals(emptyList<WebToolDetector.Output>(), detector.finish())
+        assertEquals(WebToolDetector.Outcome.Malformed, detector.outcome)
+    }
 }

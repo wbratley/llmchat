@@ -675,6 +675,48 @@ class ChatRepositoryImplTest {
         assertEquals("Malformed web tool call from the model", assistant.error)
     }
 
+    /** llama.cpp's tool-call parser leaks the native block as bare JSON (3/3 samples against the live server). */
+    @Test
+    fun send_bareJsonCall_runsToolPersistsEventAndNothingLeaksIntoUiOrTranscript() = runTest {
+        newsFetcher.clusters = budgetClusters
+        api.scripts += listOf(
+            ChatEvent.Thinking("use the news tool"),
+            ChatEvent.Token("{\"top"),
+            ChatEvent.Token("ic\": \"\", \"limit\": 1}"),
+            ChatEvent.Done
+        )
+        api.scripts += listOf(ChatEvent.Token("Here are today's stories."), ChatEvent.Done)
+
+        val events = mutableListOf<ChatEvent>()
+        launch {
+            repo.send(1L, settings, newsOn, listOf(ContentPart.Text("top stories?")).let { it }).collect {
+                events +=
+                    it
+            }
+        }
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(
+                ChatEvent.Thinking("use the news tool"),
+                ChatEvent.SearchStarted("", ToolKind.NEWS),
+                ChatEvent.Token("Here are today's stories."),
+                ChatEvent.Done
+            ),
+            events
+        )
+        assertEquals(Triple("http://news", "", 1), newsFetcher.calls.single())
+        assertEquals("NEWS", searchEventDao.events.single().kind)
+        assertEquals("OK", messageDao.inserted[1].status)
+        assertEquals("Here are today's stories.", messageDao.inserted[1].partsJson.toTextPart())
+        assertEquals(
+            "",
+            api.requests[1].messages[2].parts.filterIsInstance<ContentPart.Text>().joinToString("") {
+                it.text
+            }
+        )
+    }
+
     // --- issue #4: text held back as a possible opener is released at stream end ---
 
     @Test

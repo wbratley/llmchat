@@ -3,14 +3,21 @@ package com.wbratley.llmchat.data.remote
 import com.wbratley.llmchat.domain.ChatMessage
 import com.wbratley.llmchat.domain.ChatRequest
 import com.wbratley.llmchat.domain.ContentPart
+import com.wbratley.llmchat.domain.MessageRole
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 
 internal val wireJson: Json = Json {
     ignoreUnknownKeys = true
     // Always emit default values: e.g. stream=true must be explicit on the wire.
     encodeDefaults = true
+    // Omit null fields: a text part must not carry "image_url":null (strict
+    // servers reject it).
+    explicitNulls = false
 }
 
 /** OpenAI chat-completions request body (always sent, stream=true). */
@@ -25,21 +32,37 @@ data class WireRequest(val model: String, val messages: List<WireMessage>, val s
 }
 
 @Serializable
-data class WireMessage(
-    val role: String,
-    /** Always an array of parts (valid for text-only too). */
-    val content: List<WirePart>
-) {
+data class WireMessage(val role: String, val content: JsonElement) {
     companion object {
-        fun from(message: ChatMessage): WireMessage = WireMessage(
-            role = message.role.name.lowercase(),
-            content = message.parts.map { WirePart.from(it) }
-        )
+        /**
+         * OpenAI accepts `content` as a plain string or an array of parts.
+         * Plain string for text-only messages and always for system/assistant
+         * (OpenAI rejects array content on system messages; this app only
+         * ever sends text in those roles), array of parts when the message
+         * carries images (user role only in practice).
+         */
+        fun from(message: ChatMessage): WireMessage {
+            val text = message.parts.filterIsInstance<ContentPart.Text>().joinToString("") { it.text }
+            val hasImage = message.parts.any { it is ContentPart.Image }
+            val content: JsonElement =
+                if (message.role == MessageRole.SYSTEM || message.role == MessageRole.ASSISTANT || !hasImage) {
+                    JsonPrimitive(text)
+                } else {
+                    JsonArray(
+                        message.parts.map { wireJson.encodeToJsonElement(WirePart.serializer(), WirePart.from(it)) }
+                    )
+                }
+            return WireMessage(message.role.name.lowercase(), content)
+        }
     }
 }
 
 @Serializable
-data class WirePart(val type: String, val text: String? = null, val imageUrl: WireImageUrl? = null) {
+data class WirePart(
+    val type: String,
+    val text: String? = null,
+    @SerialName("image_url") val imageUrl: WireImageUrl? = null
+) {
     companion object {
         fun from(part: ContentPart): WirePart = when (part) {
             is ContentPart.Text -> WirePart(type = "text", text = part.text)

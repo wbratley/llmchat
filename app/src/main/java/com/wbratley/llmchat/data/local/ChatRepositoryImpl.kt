@@ -461,46 +461,6 @@ constructor(
             "exactly: $example"
     }
 
-    /**
-     * The system prompt teaching the web-tool protocol, restricted to the
-     * tools that are actually configured (an unconfigured tool must never be
-     * promised to the model).
-     */
-    private fun webPrompt(settings: SearchSettings): String {
-        val tools = mutableListOf<String>()
-        if (settings.searchAvailable) {
-            tools +=
-                "1. General web search — for facts, verification, and anything not in the news:\n" +
-                "```search\n" +
-                "{\"query\": \"your search query\", \"max_results\": 5}\n" +
-                "```\n" +
-                "\"max_results\" is optional (1-10, default 5)."
-        }
-        if (settings.newsAvailable) {
-            tools +=
-                (if (settings.searchAvailable) "2. " else "1. ") +
-                "Spectrum news — live news feeds from 10 UK outlets across the political " +
-                "spectrum (left to right); articles covering the same event are grouped " +
-                "into story clusters:\n" +
-                "```news\n" +
-                "{\"topic\": \"budget\", \"limit\": 5}\n" +
-                "```\n" +
-                "\"topic\" may be empty (\"\") for today's top stories across the spectrum. " +
-                "\"limit\" is the number of story clusters (1-10, default 5)."
-        }
-        return "Web access is enabled for this conversation. You have web tools:\n\n" +
-            tools.joinToString("\n\n") +
-            "\n\nRules:\n" +
-            "- Emit at most one tool block (search or news) per response, " +
-            "placed at the end of your message.\n" +
-            "- The block must contain only the JSON object, nothing else.\n" +
-            "- After your block, the results arrive in a follow-up message; " +
-            "then answer the user's original request, citing URLs and outlets where useful.\n" +
-            "- Use news when the user asks about current events, headlines, coverage, or how " +
-            "different papers frame a story; use search for facts and other web lookups.\n" +
-            "- If you do not need the web, answer normally without a block."
-    }
-
     private fun resultsMessage(query: String, results: List<SearchResult>): String {
         if (results.isEmpty()) {
             return "Web search for \"$query\" returned no results. " +
@@ -529,7 +489,47 @@ constructor(
         }
     }
 
-    private companion object {
+    companion object {
+        /**
+         * The system prompt teaching the web-tool protocol, restricted to the
+         * tools that are actually configured (an unconfigured tool must never be
+         * promised to the model).
+         */
+        internal fun webPrompt(settings: SearchSettings): String {
+            val tools = mutableListOf<String>()
+            if (settings.searchAvailable) {
+                tools +=
+                    "1. General web search — for facts, verification, and anything not in the news:\n" +
+                    "```search\n" +
+                    "{\"query\": \"your search query\", \"max_results\": 5}\n" +
+                    "```\n" +
+                    "\"max_results\" is optional (1-10, default 5)."
+            }
+            if (settings.newsAvailable) {
+                tools +=
+                    (if (settings.searchAvailable) "2. " else "1. ") +
+                    "Spectrum news — live news feeds from 10 UK outlets across the political " +
+                    "spectrum (left to right); articles covering the same event are grouped " +
+                    "into story clusters:\n" +
+                    "```news\n" +
+                    "{\"topic\": \"budget\", \"limit\": 5}\n" +
+                    "```\n" +
+                    "\"topic\" may be empty (\"\") for today's top stories across the spectrum. " +
+                    "\"limit\" is the number of story clusters (1-10, default 5)."
+            }
+            return "Web access is enabled for this conversation. You have web tools:\n\n" +
+                tools.joinToString("\n\n") +
+                "\n\nRules:\n" +
+                "- Emit at most one tool block (search or news) per response, " +
+                "placed at the end of your message.\n" +
+                "- The block must contain only the JSON object, nothing else.\n" +
+                "- After your block, the results arrive in a follow-up message; " +
+                "then answer the user's original request, citing URLs and outlets where useful.\n" +
+                "- Use news when the user asks about current events, headlines, coverage, or how " +
+                "different papers frame a story; use search for facts and other web lookups.\n" +
+                "- If you do not need the web, answer normally without a block."
+        }
+
         const val TITLE_LENGTH = 40
         const val MAX_TOOLS_PER_TURN = 3
         const val MAX_SNIPPET_CHARS = 500

@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
 
 /**
  * Streaming state machine that splits model output into visible text and
@@ -29,8 +30,8 @@ import kotlinx.serialization.json.intOrNull
  * in the UI), parsed as JSON, and emitted as [Output.ToolCall]; everything
  * outside the fence is emitted as [Output.Text] in stream order.
  *
- * As a safety net the model's *native* tool-call format is recognised too,
- * wherever it appears:
+ * As a safety net two more shapes are recognised. First, the model's
+ * *native* tool-call format, wherever it appears:
  *
  * ```
  * <tool_call>
@@ -39,10 +40,16 @@ import kotlinx.serialization.json.intOrNull
  * ```
  *
  * and the degenerate variant this model actually produces
- * (`<tool_call>` / `news` / the arguments / `</news>`). Recognising it keeps
- * the raw markup out of the UI and the transcript; anything tool-like that
- * does not parse marks the stream [Outcome.Malformed] so the caller fails
- * the message instead of persisting it as a successful reply.
+ * (`<tool_call>` / `news` / the arguments / `</news>`). Second, what
+ * llama.cpp's server-side tool-call parser leaves behind when it intercepts
+ * that native block without `tools` in the request: the inner JSON object
+ * as bare text, `news`-less and tag-less, e.g. a whole reply of
+ * `{"topic": "", "limit": 1}` — a JSON object on its own line with the
+ * protocol's keys is treated as a call (held back while streaming, so the
+ * user never sees it), anything else is text. Recognising these keeps the
+ * raw markup out of the UI and the transcript; anything tool-like that does
+ * not parse marks the stream [Outcome.Malformed] so the caller fails the
+ * message instead of persisting it as a successful reply.
  *
  * Feed [accept] token-by-token (arbitrary chunking); a block may straddle
  * chunk boundaries. A block still open when the stream ends, or one whose
@@ -70,6 +77,9 @@ class WebToolDetector {
         /** The block is still open: wait for more input. */
         data object Open : CloseResult
 
+        /** A held-back segment that turned out to be plain text after all. */
+        data class Text(val text: String) : CloseResult
+
         /** The block closed but its content is not a valid tool call. */
         data object Invalid : CloseResult
 
@@ -89,6 +99,14 @@ class WebToolDetector {
     private var blockKind: ToolKind? = null
     private var malformed = false
 
+    // A tool call the server's parser unwrapped arrives as a bare JSON object
+    // on its own line (see class doc): held back from the moment it opens.
+    private var bareOpen = false
+    private var bareScan = 0
+    private var bareDepth = 0
+    private var bareInString = false
+    private var bareEscaped = false
+
     val outcome: Outcome get() = if (malformed || inBlock) Outcome.Malformed else Outcome.Complete
 
     /** Accepts the next model chunk; returns visible text and/or tool calls. */
@@ -97,7 +115,14 @@ class WebToolDetector {
         pending += chunk
         val outputs = mutableListOf<Output>()
         while (true) {
-            if (inBlock) {
+            if (bareOpen) {
+                when (val closed = closeBare()) {
+                    CloseResult.Open -> break
+                    is CloseResult.Text -> outputs += Output.Text(closed.text)
+                    is CloseResult.Call -> outputs += closed.call
+                    CloseResult.Invalid -> malformed = true
+                }
+            } else if (inBlock) {
                 if (pending.length > MAX_BLOCK_CHARS) {
                     // Block content grew past any sane JSON call: go malformed.
                     malformed = true
@@ -107,22 +132,37 @@ class WebToolDetector {
                 }
                 when (val closed = if (blockKind == null) closeNative() else closeFenced()) {
                     CloseResult.Open -> break
+                    is CloseResult.Text -> outputs += Output.Text(closed.text)
                     CloseResult.Invalid -> malformed = true
                     is CloseResult.Call -> outputs += closed.call
                 }
             } else {
-                val open = openerAt(pending) ?: run {
-                    val safe = safePrefixLength(pending)
-                    if (safe > 0) {
-                        outputs += Output.Text(pending.substring(0, safe))
-                        pending = pending.substring(safe)
-                    }
-                    break
+                val open = openerAt(pending)
+                if (open != null) {
+                    if (open.first > 0) outputs += Output.Text(pending.substring(0, open.first))
+                    pending = pending.substring(open.first + open.second.text.length)
+                    inBlock = true
+                    blockKind = open.second.kind
+                    continue
                 }
-                if (open.first > 0) outputs += Output.Text(pending.substring(0, open.first))
-                pending = pending.substring(open.first + open.second.text.length)
-                inBlock = true
-                blockKind = open.second.kind
+                val safe = safePrefixLength(pending)
+                val brace = bareStart(pending, safe)
+                if (brace >= 0) {
+                    // Hold the object back; emit what precedes it.
+                    if (brace > 0) outputs += Output.Text(pending.substring(0, brace))
+                    pending = pending.substring(brace)
+                    bareOpen = true
+                    bareScan = 0
+                    bareDepth = 0
+                    bareInString = false
+                    bareEscaped = false
+                    continue
+                }
+                if (safe > 0) {
+                    outputs += Output.Text(pending.substring(0, safe))
+                    pending = pending.substring(safe)
+                }
+                break
             }
         }
         return outputs
@@ -137,7 +177,18 @@ class WebToolDetector {
     fun finish(): List<Output> {
         val held = pending
         pending = ""
-        return if (held.isEmpty() || inBlock) emptyList() else listOf(Output.Text(held))
+        bareOpen = false
+        if (inBlock) {
+            // A native block still open here usually means the server's
+            // tool-call parser swallowed the closing tag: if the body parses,
+            // it is a call after all. A fenced block left open is a genuine
+            // cut-off and stays Malformed.
+            val call = if (blockKind == null) parseNative(held) else null
+            if (call == null) return emptyList()
+            inBlock = false
+            return listOf(call)
+        }
+        return if (held.isEmpty()) emptyList() else listOf(Output.Text(held))
     }
 
     /** Consumes a fenced block from [pending] once its closing ``` has arrived. */
@@ -163,6 +214,75 @@ class WebToolDetector {
         pending = pending.substring(end + 1)
         inBlock = false
         return parseNative(block)?.let { CloseResult.Call(it) } ?: CloseResult.Invalid
+    }
+
+    /**
+     * Scans the held-back bare object for its closing brace (string-aware).
+     * Returns the parsed call, the text if it is not a tool call, or Open to
+     * keep waiting. Over [MAX_BARE_CHARS] it is released as text.
+     */
+    private fun closeBare(): CloseResult {
+        var i = bareScan
+        while (i < pending.length) {
+            val c = pending[i]
+            if (bareInString) {
+                when {
+                    bareEscaped -> bareEscaped = false
+                    c == '\\' -> bareEscaped = true
+                    c == '"' -> bareInString = false
+                }
+            } else {
+                when (c) {
+                    '"' -> bareInString = true
+
+                    '{' -> bareDepth++
+
+                    '}' -> {
+                        bareDepth--
+                        if (bareDepth == 0) {
+                            val obj = pending.substring(0, i + 1)
+                            pending = pending.substring(i + 1)
+                            bareOpen = false
+                            return parseBare(obj)?.let { CloseResult.Call(it) } ?: CloseResult.Text(obj)
+                        }
+                    }
+                }
+            }
+            i++
+        }
+        bareScan = i
+        if (pending.length > MAX_BARE_CHARS) {
+            val text = pending
+            pending = ""
+            bareOpen = false
+            return CloseResult.Text(text)
+        }
+        return CloseResult.Open
+    }
+
+    /** Index of a `{` at the start of [text] or right after a newline, before [limit]. */
+    private fun bareStart(text: String, limit: Int): Int {
+        if (limit <= 0) return -1
+        if (text[0] == '{') return 0
+        val i = text.indexOf("\n{")
+        return if (i >= 0 && i + 1 < limit) i + 1 else -1
+    }
+
+    /**
+     * A bare JSON object is a tool call when its keys are exactly the
+     * protocol's (`query`/`max_results` or `topic`/`limit`) or it is the
+     * canonical `{name, arguments}` form. Anything else is just text.
+     */
+    private fun parseBare(text: String): Output.ToolCall? {
+        val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return null
+        val name = (obj["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (name != null) return nativeCall(name, obj["arguments"] as? JsonObject ?: obj)
+        val keys = obj.keys
+        return when {
+            "query" in keys && keys.all { it == "query" || it == "max_results" } -> nativeCall("search", obj)
+            "topic" in keys && keys.all { it == "topic" || it == "limit" } -> nativeCall("news", obj)
+            else -> null
+        }
     }
 
     /**
@@ -296,6 +416,7 @@ class WebToolDetector {
 
         private val OPENERS = openersPrefixes("```search") + openersPrefixes("```news") + listOf(NATIVE_OPEN)
         private const val MAX_BLOCK_CHARS = 64 * 1024
+        private const val MAX_BARE_CHARS = 2048
         private const val DEFAULT_MAX_RESULTS = 5
         private const val DEFAULT_LIMIT = 5
         private const val MIN_CALL_RESULTS = 1
