@@ -34,10 +34,13 @@ object SettingsModule {
     fun provideSettingsStore(@ApplicationContext context: Context): SettingsStore {
         val prefs = CompletableDeferred<SharedPreferences>()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            val masterKey = MasterKey.Builder(context)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-            prefs.complete(
+            // A Keystore failure (corrupted keys, locked-out Keystore) must
+            // surface as an error to the caller, never as a deferred that
+            // never completes — that would hang every settings access.
+            runCatching {
+                val masterKey = MasterKey.Builder(context)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
                 EncryptedSharedPreferences.create(
                     context,
                     PREFS_NAME,
@@ -45,7 +48,7 @@ object SettingsModule {
                     EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                     EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
                 )
-            )
+            }.onSuccess(prefs::complete).onFailure(prefs::completeExceptionally)
         }
         return DeferredSettingsStore(prefs)
     }

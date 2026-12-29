@@ -281,4 +281,19 @@ class ChatViewModelTest {
 
         assertEquals(listOf(7L to true, 7L to false), repository.searchEnabledCalls)
     }
+
+    @Test
+    fun send_whenSettingsCannotBeRead_showsErrorAndKeepsDraft() = runTest {
+        settingsStore.loadError = IllegalStateException("Keystore locked")
+        val vm = viewModel()
+
+        vm.onDraftChange("keep me")
+        vm.send()
+
+        val s = vm.state.value
+        assertEquals(false, s.generating)
+        assertEquals("keep me", s.draft)
+        assertTrue(s.error.orEmpty().startsWith("Could not read settings"))
+        assertEquals(0, repository.sendSettings.size)
+    }
 }

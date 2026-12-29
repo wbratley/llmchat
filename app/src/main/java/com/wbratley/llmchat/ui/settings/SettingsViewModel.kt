@@ -59,8 +59,17 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
 
     init {
         viewModelScope.launch {
-            val saved = settingsStore.load()
-            val savedSearch = settingsStore.loadSearch()
+            val loaded = runCatching { settingsStore.load() to settingsStore.loadSearch() }
+            if (loaded.isFailure) {
+                // Keep the screen usable (defaults + Save) and say what happened.
+                _state.update {
+                    it.copy(
+                        test = TestState.Failure("Could not read saved settings: ${loaded.exceptionOrNull()?.message}")
+                    )
+                }
+                return@launch
+            }
+            val (saved, savedSearch) = loaded.getOrThrow()
             _state.update {
                 it.copy(
                     url = saved.serverUrl,
@@ -209,9 +218,14 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
         // Never persist an unusable tool endpoint silently.
         if (s.searchUrlIssue != null || s.newsUrlIssue != null) return
         viewModelScope.launch {
-            settingsStore.save(
-                ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() }, s.serverToolCalls)
-            )
+            runCatching {
+                settingsStore.save(
+                    ServerSettings(url, s.model.trim(), s.apiKey.takeIf { it.isNotBlank() }, s.serverToolCalls)
+                )
+            }.onFailure { e ->
+                _state.update { it.copy(test = TestState.Failure("Could not save settings: ${e.message}")) }
+                return@launch
+            }
             settingsStore.saveSearch(
                 SearchSettings(
                     endpoint = s.searchUrl.trim(),

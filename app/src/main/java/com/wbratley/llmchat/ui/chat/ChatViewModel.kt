@@ -98,14 +98,13 @@ constructor(
         if (text.isEmpty() || s.generating) return
         _state.update { it.copy(draft = "") }
         viewModelScope.launch {
-            beginStream(
-                repository.send(
-                    sessionId,
-                    settingsStore.load(),
-                    search(),
-                    listOf(ContentPart.Text(text))
-                )
-            )
+            // Settings are read off the main thread; a failure there (e.g. a
+            // Keystore error) must surface, not crash — and the draft is kept.
+            runCatching { repository.send(sessionId, settingsStore.load(), search(), listOf(ContentPart.Text(text))) }
+                .onSuccess { beginStream(it) }
+                .onFailure { e ->
+                    _state.update { it.copy(draft = text, error = "Could not read settings: ${e.message}") }
+                }
         }
     }
 
@@ -116,7 +115,9 @@ constructor(
         val failed = s.messages.lastOrNull() ?: return
         if (failed.role != MessageRole.ASSISTANT || failed.status != MessageStatus.FAILED) return
         viewModelScope.launch {
-            beginStream(repository.retry(sessionId, settingsStore.load(), search(), failed.id))
+            runCatching { repository.retry(sessionId, settingsStore.load(), search(), failed.id) }
+                .onSuccess { beginStream(it) }
+                .onFailure { e -> _state.update { it.copy(error = "Could not read settings: ${e.message}") } }
         }
     }
 
