@@ -1,6 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cleartext HTTP is allowed for ALL hosts. This is a deliberate decision, not
+  an oversight:
+
+  * The app talks to user-configured LAN servers (llama.cpp chat, SearXNG
+    search, the news feeds). The hosts are not fixed at build time — the
+    user picks them in settings — so per-domain cleartext rules
+    (<domain-config cleartextTrafficPermitted="true" hostName="..."/>)
+    cannot be written: whatever we list would be wrong on the user's
+    network, and anything not listed would fail.
+  * All of that traffic is to the user's own LAN, never to the public
+    internet.
+
+  Tightening (the T5 TODO): when a fixed public TLS endpoint is configured
+  (e.g. a hosted OpenAI-compatible API), switch to a default-deny base-config
+  plus <domain-config> entries for the allowed cleartext hosts, and restrict
+  the endpoints that accept plain http in settings.
+-->
 <network-security-config>
-    <!-- LAN-only: the llama.cpp server is plain HTTP on the local network.
-         Tighten with per-domain cleartext rules once a host is fixed (T5). -->
     <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

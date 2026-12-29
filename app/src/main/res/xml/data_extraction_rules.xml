@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cloud backup exclusions (Android 11+).
+
+  * Encrypted settings: the file is encrypted with a master key that lives in
+    the device Keystore, and the Keystore key is never backed up — restoring
+    the prefs file to a different device would yield undecryptable data, so
+    the settings are kept local.
+  * Chat history (Room, file "llmchat" plus its WAL side files): kept local
+    by design; it may contain sensitive conversation content.
+-->
+<dataExtractionRules xmlns:android="http://schemas.android.com/apk/res/android">
+    <cloud-backup>
+        <exclude domain="root" path="shared_prefs/llmchat_settings.xml" />
+        <exclude domain="root" path="databases/llmchat" />
+        <exclude domain="root" path="databases/llmchat-wal" />
+        <exclude domain="root" path="databases/llmchat-shm" />
+    </cloud-backup>
+</dataExtractionRules>

@@ -68,6 +68,10 @@ cancellation, `[DONE]` handling. (Also verified against the live server at
 - [x] `SettingsScreen` (Compose): fields + **Test connection**
       (`GET /v1/models` → show model list / error)
 - [x] Network security config allowing cleartext (LAN)
+      Cleartext-to-any-host is a deliberate decision (see the comment in
+      `network_security_config.xml`): the servers are user-configured LAN
+      endpoints chosen at runtime, so per-domain rules cannot enumerate them;
+      tightening stays open until a fixed public endpoint exists.
 
 **DoD:** settings persist across app restart; Test connection against
 192.168.8.184:8080 shows the model; unit test for store defaults/parsing.

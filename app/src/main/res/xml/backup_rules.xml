@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Full backup exclusions (Android 10 and earlier). Same exclusions as
+  data_extraction_rules.xml; the format predates <cloud-backup>.
+-->
+<full-backup-content>
+    <exclude domain="root" path="shared_prefs/llmchat_settings.xml" />
+    <exclude domain="root" path="databases/llmchat" />
+    <exclude domain="root" path="databases/llmchat-wal" />
+    <exclude domain="root" path="databases/llmchat-shm" />
+</full-backup-content>
