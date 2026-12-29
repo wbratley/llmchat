@@ -1,13 +1,16 @@
 package com.wbratley.llmchat.data.remote
 
 import com.wbratley.llmchat.domain.SearchResult
+import java.io.IOException
 import java.time.Duration
 import kotlinx.coroutines.test.runTest
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -90,5 +93,34 @@ class SearxngWebSearcherTest {
         server.enqueue(MockResponse.Builder().body("""{"results": []}""").build())
 
         assertEquals(emptyList<SearchResult>(), searcher.search(server.url("/").toString(), "q", 5))
+    }
+
+    @Test
+    fun hungServerFailsWithTimeout() = runTest {
+        // Production derives the tool client from the chat client with
+        // call/read timeouts of 20 s; the test mirrors the derivation with a
+        // short timeout so it stays fast.
+        val client = OkHttpClient.Builder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .callTimeout(Duration.ofSeconds(2))
+            .readTimeout(Duration.ofSeconds(2))
+            .build()
+        val slow = SearxngWebSearcher(client)
+        // The server accepts the connection and reads the request, then never
+        // responds (mockwebserver3's replacement for SocketPolicy.NO_RESPONSE).
+        server.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.Stall).build())
+
+        val start = System.nanoTime()
+        val thrown = try {
+            slow.search(server.url("/").toString(), "q", 5)
+            null
+        } catch (e: IOException) {
+            e
+        }
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000
+
+        assertNotNull(thrown)
+        // A bounded failure, not a hang: the short read/call timeout fired.
+        assertTrue(elapsedMs < 10_000)
     }
 }
