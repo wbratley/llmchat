@@ -175,4 +175,140 @@ class WebToolDetectorTest {
         assertEquals("real", calls[1].query)
         assertTrue(textOf(out).startsWith("Use ```search and ```news inline"))
     }
+
+    // --- native (XML) tool-call format: the model's own, recognised as a safety net ---
+
+    /**
+     * Exactly what the model produced on the emulator (messages 34/36/38):
+     * the native opener, the bare tool name, the arguments, then a close tag
+     * naming the tool. Chunked the way the server delivered it.
+     */
+    @Test
+    fun nativeCallFromDevice_yieldsNewsCallAndNoLeakedText() {
+        val out = outputs(
+            "${WebToolDetector.NATIVE_OPEN}\n",
+            "news\n{\"top",
+            "ic\": \"\", \"limit\": 1}\n",
+            "</news>"
+        )
+
+        assertEquals("", textOf(out))
+        val call = callOf(out)
+        assertEquals(ToolKind.NEWS, call?.kind)
+        assertEquals("", call?.query)
+        assertEquals(1, call?.maxResults)
+        assertEquals(WebToolDetector.Outcome.Complete, detector.outcome)
+    }
+
+    @Test
+    fun nativeCanonicalCall_yieldsSearchCall() {
+        val out = outputs(
+            "${WebToolDetector.NATIVE_OPEN}\n",
+            "{\"name\": \"search\", \"arguments\": {\"query\": \"q\", \"max_results\": 2}}\n",
+            "${WebToolDetector.NATIVE_CLOSE}"
+        )
+
+        val call = callOf(out)
+        assertEquals(ToolKind.SEARCH, call?.kind)
+        assertEquals("q", call?.query)
+        assertEquals(2, call?.maxResults)
+        assertEquals("", textOf(out))
+    }
+
+    @Test
+    fun nativeCallWithTextAroundIt_yieldsTextThenCall() {
+        val out = outputs(
+            "Let me look. ${WebToolDetector.NATIVE_OPEN}\n",
+            "news\n{\"topic\": \"budget\"}\n</news>"
+        )
+
+        assertEquals("Let me look. ", textOf(out))
+        assertEquals("budget", callOf(out)?.query)
+        assertEquals(5, callOf(out)?.maxResults) // default
+    }
+
+    @Test
+    fun nativeCallClosedOnSameLine_isRecognised() {
+        val out =
+            outputs(
+                "${WebToolDetector.NATIVE_OPEN}{\"name\": \"news\", \"arguments\": {\"limit\": 3}}${WebToolDetector.NATIVE_CLOSE}"
+            )
+
+        val call = callOf(out)
+        assertEquals(ToolKind.NEWS, call?.kind)
+        assertEquals(3, call?.maxResults)
+    }
+
+    @Test
+    fun nativeCallUnclosedAtStreamEndIsMalformed() {
+        outputs("${WebToolDetector.NATIVE_OPEN}\nnews\n{")
+        detector.finish()
+
+        assertEquals(WebToolDetector.Outcome.Malformed, detector.outcome)
+    }
+
+    @Test
+    fun nativeCallUnknownToolIsMalformed() {
+        outputs("${WebToolDetector.NATIVE_OPEN}\nweather\n{\"city\": \"Oslo\"}\n</weather>")
+
+        assertEquals(WebToolDetector.Outcome.Malformed, detector.outcome)
+    }
+
+    @Test
+    fun nativeCallGarbageBodyIsMalformed() {
+        outputs("${WebToolDetector.NATIVE_OPEN}\nnot a call\n${WebToolDetector.NATIVE_CLOSE}")
+
+        assertEquals(WebToolDetector.Outcome.Malformed, detector.outcome)
+    }
+
+    @Test
+    fun nativeTagInsideFencedBlockIsNotAnOpener() {
+        // While a fenced block is open, a native tag in its body is just text.
+        val out = outputs(
+            "```news\n{\"topic\": \"tags ${WebToolDetector.NATIVE_OPEN}\"}\n```"
+        )
+
+        assertEquals("tags ${WebToolDetector.NATIVE_OPEN}", callOf(out)?.query)
+        assertEquals(WebToolDetector.Outcome.Complete, detector.outcome)
+    }
+
+    // --- finish(): text held back as a possible opener prefix must be released ---
+
+    @Test
+    fun finishReleasesTrailingCodeFence() {
+        val out = outputs("Answer:\n```kotlin\nval x = 1\n```")
+        val before = textOf(out)
+
+        assertEquals("Answer:\n```kotlin\nval x = 1", before)
+        val tail = detector.finish().filterIsInstance<WebToolDetector.Output.Text>().joinToString("") { it.text }
+        assertEquals("\n```", tail)
+        assertEquals("Answer:\n```kotlin\nval x = 1\n```", before + tail)
+        assertEquals(emptyList<WebToolDetector.Output>(), detector.finish()) // idempotent
+    }
+
+    @Test
+    fun finishReleasesTrailingLtSign() {
+        val out = outputs("a <")
+
+        assertEquals("a ", textOf(out))
+        assertEquals("<", detector.finish().single().let { (it as WebToolDetector.Output.Text).text })
+    }
+
+    @Test
+    fun finishInsideOpenFenceReleasesNothing() {
+        outputs("```search\n{")
+
+        assertEquals(emptyList<WebToolDetector.Output>(), detector.finish())
+        assertEquals(WebToolDetector.Outcome.Malformed, detector.outcome)
+    }
+
+    @Test
+    fun nativeTagConstantsAreWellFormed() {
+        // Guards the concatenation against well-meant "clean-ups" (issue #1),
+        // without spelling the tag out literally in this file.
+        assertEquals(11, WebToolDetector.NATIVE_OPEN.length)
+        assertTrue(WebToolDetector.NATIVE_OPEN.startsWith("<") && WebToolDetector.NATIVE_OPEN.endsWith(">"))
+        assertTrue(WebToolDetector.NATIVE_OPEN.contains("tool_call"))
+        assertEquals("</" + WebToolDetector.NATIVE_OPEN.drop(1), WebToolDetector.NATIVE_CLOSE)
+    }
 }
