@@ -1,5 +1,6 @@
 package com.wbratley.llmchat.domain
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /** Roles for a single message in a chat. */
@@ -24,10 +25,18 @@ enum class MessageStatus {
  */
 @Serializable
 sealed class ContentPart {
+    /**
+     * Short discriminators ("text"/"image") instead of the fully-qualified
+     * class names, so a package or class rename does not make every stored
+     * message undecodable. Rows written before the rename still carry the
+     * FQN; the local mappers rewrite them on decode.
+     */
     @Serializable
+    @SerialName("text")
     data class Text(val text: String) : ContentPart()
 
     @Serializable
+    @SerialName("image")
     data class Image(
         /** `data:` URL (base64), e.g. `data:image/jpeg;base64,...`. */
         val dataUrl: String,
