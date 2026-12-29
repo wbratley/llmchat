@@ -3,6 +3,7 @@ package com.wbratley.llmchat.data.local
 import com.wbratley.llmchat.BuildConfig
 import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -10,7 +11,7 @@ import org.junit.Test
 class EncryptedSettingsStoreTest {
 
     @Test
-    fun emptyPrefsFallBackToBuildDefaults() {
+    fun emptyPrefsFallBackToBuildDefaults() = runTest {
         val store = EncryptedSettingsStore(FakeSharedPreferences())
 
         val settings = store.load()
@@ -21,7 +22,7 @@ class EncryptedSettingsStoreTest {
     }
 
     @Test
-    fun savedSettingsSurviveReload() {
+    fun savedSettingsSurviveReload() = runTest {
         val prefs = FakeSharedPreferences()
         val store = EncryptedSettingsStore(prefs)
         val settings = ServerSettings("http://10.0.0.5:8080", "some-model", "secret")
@@ -37,7 +38,7 @@ class EncryptedSettingsStoreTest {
     }
 
     @Test
-    fun partialPrefsKeepDefaultsForMissingKeys() {
+    fun partialPrefsKeepDefaultsForMissingKeys() = runTest {
         val prefs = FakeSharedPreferences()
         prefs.edit().putString("server_url", "http://192.168.1.10:9999").apply()
         val store = EncryptedSettingsStore(prefs)
@@ -50,7 +51,7 @@ class EncryptedSettingsStoreTest {
     }
 
     @Test
-    fun savingOverwritesAllThreeValues() {
+    fun savingOverwritesAllThreeValues() = runTest {
         val prefs = FakeSharedPreferences()
         val store = EncryptedSettingsStore(prefs)
         store.save(ServerSettings("http://a", "m1", "old-key"))
@@ -64,7 +65,7 @@ class EncryptedSettingsStoreTest {
     }
 
     @Test
-    fun saveSearchNormalisesDomainLists() {
+    fun saveSearchNormalisesDomainLists() = runTest {
         val prefs = FakeSharedPreferences()
         val store = EncryptedSettingsStore(prefs)
         store.saveSearch(

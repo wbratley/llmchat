@@ -97,14 +97,16 @@ constructor(
         val text = s.draft.trim()
         if (text.isEmpty() || s.generating) return
         _state.update { it.copy(draft = "") }
-        beginStream(
-            repository.send(
-                sessionId,
-                settingsStore.load(),
-                search(),
-                listOf(ContentPart.Text(text))
+        viewModelScope.launch {
+            beginStream(
+                repository.send(
+                    sessionId,
+                    settingsStore.load(),
+                    search(),
+                    listOf(ContentPart.Text(text))
+                )
             )
-        )
+        }
     }
 
     /** Re-streams the reply after the trailing assistant message failed. */
@@ -113,9 +115,9 @@ constructor(
         if (s.generating) return
         val failed = s.messages.lastOrNull() ?: return
         if (failed.role != MessageRole.ASSISTANT || failed.status != MessageStatus.FAILED) return
-        beginStream(
-            repository.retry(sessionId, settingsStore.load(), search(), failed.id)
-        )
+        viewModelScope.launch {
+            beginStream(repository.retry(sessionId, settingsStore.load(), search(), failed.id))
+        }
     }
 
     /**
@@ -136,7 +138,7 @@ constructor(
      * for this conversation, otherwise null (off). Search is never implicit:
      * the per-session toggle must be on and an endpoint must be configured.
      */
-    private fun search(): SearchSettings? = if (_state.value.searchEnabled) {
+    private suspend fun search(): SearchSettings? = if (_state.value.searchEnabled) {
         settingsStore.loadSearch().takeIf { it.enabled }
     } else {
         null

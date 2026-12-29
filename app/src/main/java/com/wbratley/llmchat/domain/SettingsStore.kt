@@ -1,12 +1,18 @@
 package com.wbratley.llmchat.domain
 
-/** Persistence for [ServerSettings] and [SearchSettings]. */
+/**
+ * Persistence for [ServerSettings] and [SearchSettings].
+ *
+ * All operations are suspend: the production store is backed by
+ * EncryptedSharedPreferences, and both the Keystore-backed build and the
+ * prefs I/O must happen off the main thread.
+ */
 interface SettingsStore {
-    fun load(): ServerSettings
+    suspend fun load(): ServerSettings
 
-    fun save(settings: ServerSettings)
+    suspend fun save(settings: ServerSettings)
 
-    fun loadSearch(): SearchSettings
+    suspend fun loadSearch(): SearchSettings
 
-    fun saveSearch(search: SearchSettings)
+    suspend fun saveSearch(search: SearchSettings)
 }

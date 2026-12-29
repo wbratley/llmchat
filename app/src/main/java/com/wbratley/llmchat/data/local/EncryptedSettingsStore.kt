@@ -6,50 +6,65 @@ import com.wbratley.llmchat.domain.SearchPolicy
 import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
 import com.wbratley.llmchat.domain.SettingsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * [SettingsStore] backed by (encrypted) [SharedPreferences].
  *
  * Missing keys fall back to the build defaults (the LAN llama.cpp server and
  * the LAN SearXNG box), so the app works on first launch without
- * configuration.
+ * configuration. All prefs access runs on the IO dispatcher.
+ *
+ * Note: `androidx.security:security-crypto` is deprecated with no direct
+ * Jetpack replacement. This class plus [DeferredSettingsStore] confine the
+ * deprecated API to one place, so a Keystore-based reimplementation only
+ * has to replace them.
  */
 class EncryptedSettingsStore(private val prefs: SharedPreferences) : SettingsStore {
 
-    override fun load(): ServerSettings = ServerSettings(
-        serverUrl = prefs.getString(KEY_URL, null) ?: BuildConfig.DEFAULT_SERVER_URL,
-        model = prefs.getString(KEY_MODEL, null) ?: BuildConfig.DEFAULT_MODEL,
-        apiKey = prefs.getString(KEY_API_KEY, null)
-    )
-
-    override fun save(settings: ServerSettings) {
-        prefs.edit()
-            .putString(KEY_URL, settings.serverUrl)
-            .putString(KEY_MODEL, settings.model)
-            .putString(KEY_API_KEY, settings.apiKey)
-            .apply()
+    override suspend fun load(): ServerSettings = withContext(Dispatchers.IO) {
+        ServerSettings(
+            serverUrl = prefs.getString(KEY_URL, null) ?: BuildConfig.DEFAULT_SERVER_URL,
+            model = prefs.getString(KEY_MODEL, null) ?: BuildConfig.DEFAULT_MODEL,
+            apiKey = prefs.getString(KEY_API_KEY, null)
+        )
     }
 
-    override fun loadSearch(): SearchSettings = SearchSettings(
-        endpoint = prefs.getString(KEY_SEARCH_URL, null) ?: BuildConfig.DEFAULT_SEARCH_URL,
-        maxResults = prefs.getInt(KEY_SEARCH_MAX, DEFAULT_SEARCH_MAX),
-        allowedDomains = domains(prefs.getString(KEY_SEARCH_ALLOW, null)),
-        blockedDomains = domains(prefs.getString(KEY_SEARCH_BLOCK, null)),
-        newsEndpoint = prefs.getString(KEY_NEWS_URL, null) ?: BuildConfig.DEFAULT_NEWS_URL
-    )
+    override suspend fun save(settings: ServerSettings) {
+        withContext(Dispatchers.IO) {
+            prefs.edit()
+                .putString(KEY_URL, settings.serverUrl)
+                .putString(KEY_MODEL, settings.model)
+                .putString(KEY_API_KEY, settings.apiKey)
+                .apply()
+        }
+    }
 
-    override fun saveSearch(search: SearchSettings) {
-        // Normalise on save (lower-case, host only) so the stored lists
-        // never depend on how the user typed the entries.
-        val allowed = search.allowedDomains.mapNotNull { SearchPolicy.normalizeDomain(it) }
-        val blocked = search.blockedDomains.mapNotNull { SearchPolicy.normalizeDomain(it) }
-        prefs.edit()
-            .putString(KEY_SEARCH_URL, search.endpoint)
-            .putInt(KEY_SEARCH_MAX, search.maxResults)
-            .putString(KEY_SEARCH_ALLOW, allowed.joinToString(","))
-            .putString(KEY_SEARCH_BLOCK, blocked.joinToString(","))
-            .putString(KEY_NEWS_URL, search.newsEndpoint)
-            .apply()
+    override suspend fun loadSearch(): SearchSettings = withContext(Dispatchers.IO) {
+        SearchSettings(
+            endpoint = prefs.getString(KEY_SEARCH_URL, null) ?: BuildConfig.DEFAULT_SEARCH_URL,
+            maxResults = prefs.getInt(KEY_SEARCH_MAX, DEFAULT_SEARCH_MAX),
+            allowedDomains = domains(prefs.getString(KEY_SEARCH_ALLOW, null)),
+            blockedDomains = domains(prefs.getString(KEY_SEARCH_BLOCK, null)),
+            newsEndpoint = prefs.getString(KEY_NEWS_URL, null) ?: BuildConfig.DEFAULT_NEWS_URL
+        )
+    }
+
+    override suspend fun saveSearch(search: SearchSettings) {
+        withContext(Dispatchers.IO) {
+            // Normalise on save (lower-case, host only) so the stored lists
+            // never depend on how the user typed the entries.
+            val allowed = search.allowedDomains.mapNotNull { SearchPolicy.normalizeDomain(it) }
+            val blocked = search.blockedDomains.mapNotNull { SearchPolicy.normalizeDomain(it) }
+            prefs.edit()
+                .putString(KEY_SEARCH_URL, search.endpoint)
+                .putInt(KEY_SEARCH_MAX, search.maxResults)
+                .putString(KEY_SEARCH_ALLOW, allowed.joinToString(","))
+                .putString(KEY_SEARCH_BLOCK, blocked.joinToString(","))
+                .putString(KEY_NEWS_URL, search.newsEndpoint)
+                .apply()
+        }
     }
 
     private fun domains(raw: String?): List<String> =

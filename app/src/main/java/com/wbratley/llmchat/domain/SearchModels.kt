@@ -53,6 +53,25 @@ data class SearchSettings(
 
     /** At least one web tool is available. */
     val enabled: Boolean get() = searchAvailable || newsAvailable
+
+    companion object {
+        /**
+         * Validates a tool endpoint URL. Blank means "tool off" and is
+         * valid; otherwise the value must be an http(s) URL with a
+         * non-empty host. Returns null when valid, else a short message
+         * for the UI.
+         */
+        fun endpointIssue(raw: String): String? {
+            val url = raw.trim()
+            if (url.isEmpty()) return null
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                return "Must start with http:// or https://"
+            }
+            val host = url.substringAfter("://").substringBefore('/').substringBefore(':')
+            if (host.isEmpty()) return "Must include a host"
+            return null
+        }
+    }
 }
 
 /**

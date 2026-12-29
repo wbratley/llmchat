@@ -16,6 +16,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -35,17 +37,17 @@ class SettingsViewModelTest {
 
     private class FakeStore(var stored: ServerSettings? = null, var storedSearch: SearchSettings? = null) :
         SettingsStore {
-        override fun load(): ServerSettings = stored
+        override suspend fun load(): ServerSettings = stored
             ?: ServerSettings("http://default", "default-model", null)
 
-        override fun save(settings: ServerSettings) {
+        override suspend fun save(settings: ServerSettings) {
             stored = settings
         }
 
-        override fun loadSearch(): SearchSettings = storedSearch
+        override suspend fun loadSearch(): SearchSettings = storedSearch
             ?: SearchSettings("http://search", 5, emptyList(), emptyList())
 
-        override fun saveSearch(search: SearchSettings) {
+        override suspend fun saveSearch(search: SearchSettings) {
             storedSearch = search
         }
     }
@@ -176,6 +178,72 @@ class SettingsViewModelTest {
         val search = (store as FakeStore).storedSearch!!
         assertEquals(listOf("bbc.co.uk", "x.example"), search.allowedDomains)
         assertEquals(listOf("bad.example"), search.blockedDomains)
+    }
+
+    @Test
+    fun freshlyLoadedSettingsAreNotDirty() {
+        val vm = SettingsViewModel(FakeStore(), FakeApi())
+
+        assertFalse(vm.state.value.dirty)
+    }
+
+    @Test
+    fun editsAreDirtyUntilSaved() {
+        val vm = SettingsViewModel(FakeStore(), FakeApi())
+        assertFalse(vm.state.value.dirty)
+
+        vm.onModelChange("changed")
+        assertTrue(vm.state.value.dirty)
+
+        vm.save()
+        assertFalse(vm.state.value.dirty)
+
+        vm.onApiKeyChange("k")
+        assertTrue(vm.state.value.dirty)
+
+        // Editing back to the loaded value clears the flag again.
+        vm.onApiKeyChange("")
+        assertFalse(vm.state.value.dirty)
+    }
+
+    @Test
+    fun invalidSearchUrlIsFlaggedAndBlocksSave() {
+        val store = FakeStore()
+        val vm = SettingsViewModel(store, FakeApi())
+
+        vm.onSearchUrlChange("not a url")
+        assertNotNull(vm.state.value.searchUrlIssue)
+
+        vm.save()
+        assertNull(store.stored)
+        assertNull(store.storedSearch)
+    }
+
+    @Test
+    fun hostlessSearchUrlIsRejected() {
+        val vm = SettingsViewModel(FakeStore(), FakeApi())
+
+        vm.onSearchUrlChange("http://:8888")
+        assertNotNull(vm.state.value.searchUrlIssue)
+
+        vm.onNewsUrlChange("http://:8899")
+        assertNotNull(vm.state.value.newsUrlIssue)
+    }
+
+    @Test
+    fun blankAndValidToolUrlsPassValidation() {
+        val store = FakeStore()
+        val vm = SettingsViewModel(store, FakeApi())
+
+        vm.onSearchUrlChange("")
+        vm.onNewsUrlChange("https://news.example:8899")
+        assertNull(vm.state.value.searchUrlIssue)
+        assertNull(vm.state.value.newsUrlIssue)
+
+        vm.save()
+        val search = store.storedSearch!!
+        assertEquals("", search.endpoint)
+        assertEquals("https://news.example:8899", search.newsEndpoint)
     }
 
     @Test
