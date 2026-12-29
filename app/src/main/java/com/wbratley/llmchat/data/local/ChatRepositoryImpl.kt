@@ -136,11 +136,19 @@ constructor(
             sessionDao.touch(sessionId, now)
             autoTitleSession(sessionId, userParts)
         } else {
-            // Retry: drop the failed placeholder before streaming the new reply.
-            messageDao.deleteById(failedMessageId ?: 0L)
+            // Retry: drop the failed placeholder (and its logged tool calls)
+            // before streaming the new reply.
+            val failedId = failedMessageId ?: 0L
+            searchEventDao.deleteByMessage(failedId)
+            messageDao.deleteById(failedId)
         }
 
-        val history = messageDao.history(sessionId).map { it.fromEntity() }
+        // Only completed turns go back to the model: a failed reply is not a
+        // turn the model ever finished, and feeding it back teaches it the
+        // very output that failed (e.g. a malformed tool call).
+        val history = messageDao.history(sessionId)
+            .filter { it.status == MessageStatus.OK.name }
+            .map { it.fromEntity() }
 
         // The model only gets web tools when we tell it the protocol (and
         // the user explicitly enabled them for this conversation).
@@ -163,6 +171,7 @@ constructor(
         val thinking = StringBuilder()
         val searchEvents = mutableListOf<SearchEvent>()
         var failed = false
+        var errorMessage: String? = null
         var cancelled = false
         // The sub-stream's Done is held back until the whole reply (possibly
         // several search loop iterations) is finished, then forwarded once.
@@ -170,9 +179,18 @@ constructor(
         // Transcript for follow-up model invocations (the search loop).
         var transcript: List<ChatMessage> = systemMessages + history
 
+        /** Fails the reply with [message]; the reason is persisted on it. */
+        suspend fun fail(message: String) {
+            failed = true
+            errorMessage = message
+            send(ChatEvent.Error(message))
+        }
+
         try {
             outer@ while (true) {
                 val detector = WebToolDetector()
+                // Text appended during this iteration only (for the transcript).
+                val iterationStart = answer.length
                 var streamError: String? = null
                 var call: WebToolDetector.Output.ToolCall? = null
                 gotDone = false
@@ -213,36 +231,42 @@ constructor(
                 }
 
                 if (cancelled) break@outer
+                // Release text held back as a possible opener prefix (e.g. a
+                // closing ```): the stream is over, it cannot become one.
+                for (out in detector.finish()) {
+                    when (out) {
+                        is WebToolDetector.Output.Text -> {
+                            answer.append(out.text)
+                            send(ChatEvent.Token(out.text))
+                        }
+
+                        is WebToolDetector.Output.ToolCall -> call = out
+                    }
+                }
                 if (detector.outcome == WebToolDetector.Outcome.Malformed) {
-                    failed = true
-                    send(ChatEvent.Error("Malformed web tool call from the model"))
+                    fail("Malformed web tool call from the model")
                     break@outer
                 }
                 val error = streamError
                 if (error != null) {
-                    failed = true
-                    send(ChatEvent.Error(error))
+                    fail(error)
                     break@outer
                 }
                 val toolCall = call ?: break@outer
 
                 val searchSettings = search
                 if (searchSettings == null || !toolAvailable(searchSettings, toolCall.kind)) {
-                    failed = true
-                    send(
-                        ChatEvent.Error(
-                            if (toolCall.kind == ToolKind.NEWS) {
-                                "News feeds are not available"
-                            } else {
-                                "Web search is not available"
-                            }
-                        )
+                    fail(
+                        if (toolCall.kind == ToolKind.NEWS) {
+                            "News feeds are not available"
+                        } else {
+                            "Web search is not available"
+                        }
                     )
                     break@outer
                 }
                 if (searchEvents.size >= MAX_TOOLS_PER_TURN) {
-                    failed = true
-                    send(ChatEvent.Error("Web tool limit reached for this reply"))
+                    fail("Web tool limit reached for this reply")
                     break@outer
                 }
 
@@ -291,31 +315,30 @@ constructor(
                         emptyList(),
                         toolCall.kind
                     )
-                    failed = true
-                    send(
-                        ChatEvent.Error(
-                            if (toolCall.kind == ToolKind.NEWS) {
-                                "News feed fetch failed: ${e.message}"
-                            } else {
-                                "Web search failed: ${e.message}"
-                            }
-                        )
+                    fail(
+                        if (toolCall.kind == ToolKind.NEWS) {
+                            "News feed fetch failed: ${e.message}"
+                        } else {
+                            "Web search failed: ${e.message}"
+                        }
                     )
                 }
                 if (cancelled || toolFailed) break@outer
                 val followUpText = followUp!!
 
-                // Re-invoke the model: its own answer so far, then the
-                // results as a user-role message (works with any server).
+                // Re-invoke the model: its answer so far *in this iteration*,
+                // then the results as a user-role message (works with any
+                // server). Earlier iterations are already on the transcript.
+                val iterationAnswer = answer.substring(iterationStart)
                 transcript = transcript +
                     ChatMessage(
                         id = 0,
                         sessionId = sessionId,
                         role = MessageRole.ASSISTANT,
-                        parts = if (answer.isEmpty()) {
+                        parts = if (iterationAnswer.isEmpty()) {
                             emptyList()
                         } else {
-                            listOf(ContentPart.Text(answer.toString()))
+                            listOf(ContentPart.Text(iterationAnswer))
                         },
                         reasoning = null,
                         createdAt = clock.nowMs()
@@ -329,7 +352,10 @@ constructor(
                         createdAt = clock.nowMs()
                     )
             }
-            if (gotDone) {
+            // Error is terminal: a stream that ended cleanly but whose reply
+            // then failed (malformed tool call, failed search) must not also
+            // report Done.
+            if (gotDone && !failed) {
                 send(ChatEvent.Done)
             }
         } finally {
@@ -349,7 +375,8 @@ constructor(
                         },
                         reasoning = thinking.toString().takeIf { it.isNotEmpty() },
                         createdAt = clock.nowMs(),
-                        status = if (failed) MessageStatus.FAILED else MessageStatus.OK
+                        status = if (failed) MessageStatus.FAILED else MessageStatus.OK,
+                        error = errorMessage
                     )
                     val messageId = messageDao.insert(message.toEntity())
                     for (event in searchEvents) {
@@ -428,9 +455,9 @@ constructor(
             "```search\n{\"query\": \"budget 2026\", \"max_results\": 5}\n```"
         }
         return "\n\nReminder: a tool block is exactly three lines: a line with ```" + kind.name.lowercase() +
-            ", then the JSON object, then a line with exactly ```. Never emit XML-style " +
-            "function-calling tags such as \u003c/\u003e or \u003c/\u003e — they are not " +
-            "understood here. For example, a valid " + kind.name.lowercase() + " block is " +
+            ", then the JSON object, then a line with exactly ```. Do not use the model's native " +
+            "function-calling tags (" + WebToolDetector.NATIVE_OPEN + " … " + WebToolDetector.NATIVE_CLOSE +
+            ") or any other XML-style markup. For example, a valid " + kind.name.lowercase() + " block is " +
             "exactly: $example"
     }
 

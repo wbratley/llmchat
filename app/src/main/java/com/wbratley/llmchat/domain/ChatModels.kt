@@ -47,6 +47,8 @@ data class ChatMessage(
     val reasoning: String?,
     val createdAt: Long,
     val status: MessageStatus = MessageStatus.OK,
+    /** Why the message failed, when [status] is [MessageStatus.FAILED]. */
+    val error: String? = null,
     /** Web searches the model issued for this message (assistant only). */
     val searchEvents: List<SearchEvent> = emptyList()
 )

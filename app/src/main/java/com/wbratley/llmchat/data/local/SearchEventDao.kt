@@ -15,4 +15,7 @@ interface SearchEventDao {
 
     @Query("DELETE FROM search_events WHERE sessionId = :sessionId")
     suspend fun deleteBySession(sessionId: Long)
+
+    @Query("DELETE FROM search_events WHERE messageId = :messageId")
+    suspend fun deleteByMessage(messageId: Long)
 }

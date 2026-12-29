@@ -15,5 +15,7 @@ data class MessageEntity(
     val reasoning: String?,
     val createdAt: Long,
     /** [com.wbratley.llmchat.domain.MessageStatus] name. */
-    val status: String
+    val status: String,
+    /** Why the message failed (null for [com.wbratley.llmchat.domain.MessageStatus.OK]). */
+    val error: String? = null
 )

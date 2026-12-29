@@ -15,6 +15,7 @@ import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
 import com.wbratley.llmchat.domain.ToolKind
 import com.wbratley.llmchat.domain.WallClock
+import com.wbratley.llmchat.domain.WebToolDetector
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -595,5 +596,178 @@ class ChatRepositoryImplTest {
         assertTrue(events.any { it is ChatEvent.Error && it.message.startsWith("News feed fetch failed") })
         val assistant = messageDao.inserted[1]
         assertEquals("FAILED", assistant.status)
+    }
+
+    // --- issue #1: the protocol reminder must name the native tags ---
+
+    @Test
+    fun toolReminder_namesTheNativeTagsAndShowsTheFencedExample() = runTest {
+        newsFetcher.clusters = budgetClusters
+        api.scripts += newsFenceScript
+        api.scripts += listOf(ChatEvent.Token("ok"), ChatEvent.Done)
+
+        launch { repo.send(1L, settings, newsOn, listOf(ContentPart.Text("budget?"))).collect {} }
+        advanceUntilIdle()
+
+        val reminder = api.requests[1].messages.last().parts.filterIsInstance<ContentPart.Text>().single().text
+        assertTrue(reminder.contains(WebToolDetector.NATIVE_OPEN))
+        assertTrue(reminder.contains(WebToolDetector.NATIVE_CLOSE))
+        assertTrue(reminder.contains("```news\n{\"topic\": \"budget\", \"limit\": 5}\n```"))
+        // The exact corruption that shipped once: tag names gone, bare "</>".
+        assertTrue(!reminder.contains("</>"))
+    }
+
+    // --- issue #2: the model's native tool-call format is understood ---
+
+    @Test
+    fun send_nativeXmlNewsCall_runsNewsPersistsEventAndReinvokesModel() = runTest {
+        newsFetcher.clusters = budgetClusters
+        // Exactly the bytes found in the emulator DB (messages 34/36/38),
+        // chunked as the server delivered them.
+        api.scripts += listOf(
+            ChatEvent.Token("${WebToolDetector.NATIVE_OPEN}\n"),
+            ChatEvent.Token("news\n{\"topic\": \"\", \"limit\": 1}\n"),
+            ChatEvent.Token("</news>"),
+            ChatEvent.Done
+        )
+        api.scripts += listOf(ChatEvent.Token("Top stories…"), ChatEvent.Done)
+
+        val events = mutableListOf<ChatEvent>()
+        launch { repo.send(1L, settings, newsOn, listOf(ContentPart.Text("top stories?"))).collect { events += it } }
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(ChatEvent.SearchStarted("", ToolKind.NEWS), ChatEvent.Token("Top stories…"), ChatEvent.Done),
+            events
+        )
+        assertEquals(listOf(Triple("http://news", "", 1)), newsFetcher.calls)
+        val event = searchEventDao.events.single()
+        assertEquals("NEWS", event.kind)
+        assertEquals("OK", event.status)
+        val assistant = messageDao.inserted[1]
+        assertEquals("OK", assistant.status)
+        assertEquals("Top stories…", assistant.partsJson.toTextPart())
+        // The model's raw markup is not echoed back as its own (assistant) turn;
+        // only the protocol reminder (user role) legitimately names the tag.
+        val echoed = api.requests[1].messages
+            .filter { it.role == MessageRole.ASSISTANT }
+            .any { m -> m.parts.any { p -> p is ContentPart.Text && p.text.contains(WebToolDetector.NATIVE_OPEN) } }
+        assertTrue(!echoed)
+    }
+
+    @Test
+    fun send_nativeXmlCallThatDoesNotParse_failsWithReasonInsteadOfOk() = runTest {
+        api.scripts += listOf(
+            ChatEvent.Token("Sure. ${WebToolDetector.NATIVE_OPEN}\nweather\n{\"city\": \"Oslo\"}\n</weather>"),
+            ChatEvent.Done
+        )
+
+        val events = mutableListOf<ChatEvent>()
+        launch { repo.send(1L, settings, searchOn, listOf(ContentPart.Text("weather?"))).collect { events += it } }
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(ChatEvent.Token("Sure. "), ChatEvent.Error("Malformed web tool call from the model")),
+            events
+        )
+        val assistant = messageDao.inserted[1]
+        assertEquals("FAILED", assistant.status)
+        assertEquals("Malformed web tool call from the model", assistant.error)
+    }
+
+    // --- issue #4: text held back as a possible opener is released at stream end ---
+
+    @Test
+    fun send_trailingCodeFenceIsKeptInReply() = runTest {
+        api.scripts += listOf(
+            ChatEvent.Token("Example:\n```kotlin\nval x = 1\n```"),
+            ChatEvent.Done
+        )
+
+        val events = mutableListOf<ChatEvent>()
+        launch { repo.send(1L, settings, null, listOf(ContentPart.Text("code?"))).collect { events += it } }
+        advanceUntilIdle()
+
+        val shown = events.filterIsInstance<ChatEvent.Token>().joinToString("") { it.text }
+        assertEquals("Example:\n```kotlin\nval x = 1\n```", shown)
+        assertEquals(shown, messageDao.inserted[1].partsJson.toTextPart())
+    }
+
+    // --- issue #5: multi-tool turns must not repeat earlier text on the transcript ---
+
+    @Test
+    fun send_twoToolTurn_transcriptCarriesEachIterationsTextOnce() = runTest {
+        searcher.results = listOf(SearchResult("R", "https://example.com/r", null))
+        api.scripts += listOf(
+            ChatEvent.Token("First, "),
+            ChatEvent.Token("```search\n{\"query\": \"a\"}\n```"),
+            ChatEvent.Done
+        )
+        api.scripts += listOf(
+            ChatEvent.Token("then "),
+            ChatEvent.Token("```search\n{\"query\": \"b\"}\n```"),
+            ChatEvent.Done
+        )
+        api.scripts += listOf(ChatEvent.Token("done."), ChatEvent.Done)
+
+        launch { repo.send(1L, settings, searchOn, listOf(ContentPart.Text("go"))).collect {} }
+        advanceUntilIdle()
+
+        val third = api.requests[2].messages
+        val assistantTexts = third.filter { it.role == MessageRole.ASSISTANT }.map { m ->
+            m.parts.filterIsInstance<ContentPart.Text>().joinToString("") { p -> p.text }
+        }
+        assertEquals(listOf("First, ", "then "), assistantTexts)
+        // The persisted reply is the whole visible answer, in order.
+        assertEquals("First, then done.", messageDao.inserted[1].partsJson.toTextPart())
+    }
+
+    // --- issue #6: the failure reason is persisted per message ---
+
+    @Test
+    fun send_errorReasonIsPersistedOnTheFailedMessage() = runTest {
+        api.scripts += listOf(ChatEvent.Error("HTTP 500: boom"))
+
+        launch { repo.send(1L, settings, null, listOf(ContentPart.Text("hi"))).collect {} }
+        advanceUntilIdle()
+
+        val assistant = messageDao.inserted[1]
+        assertEquals("FAILED", assistant.status)
+        assertEquals("HTTP 500: boom", assistant.error)
+        assertEquals(null, messageDao.inserted[0].error)
+    }
+
+    // --- issue #7: failed replies are not fed back to the model ---
+
+    @Test
+    fun send_failedReplyIsNotSentBackAsHistory() = runTest {
+        api.scripts += listOf(ChatEvent.Token("half an answer"), ChatEvent.Error("Connection lost"))
+        api.scripts += listOf(ChatEvent.Token("fine"), ChatEvent.Done)
+
+        launch { repo.send(1L, settings, null, listOf(ContentPart.Text("one"))).collect {} }
+        advanceUntilIdle()
+        launch { repo.send(1L, settings, null, listOf(ContentPart.Text("two"))).collect {} }
+        advanceUntilIdle()
+
+        val secondRequest = api.requests[1].messages
+        assertEquals(listOf(MessageRole.USER, MessageRole.USER), secondRequest.map { it.role })
+        assertTrue(secondRequest.none { m -> m.parts.any { p -> p is ContentPart.Text && p.text == "half an answer" } })
+        // …while the failed reply is still persisted (shown in the UI).
+        assertTrue(messageDao.inserted.any { it.status == "FAILED" && it.partsJson.contains("half an answer") })
+    }
+
+    // --- issue #12: retry drops the failed message's logged tool calls too ---
+
+    @Test
+    fun retry_removesSearchEventsOfTheFailedMessage() = runTest {
+        val failed = MessageEntity(2L, 6L, "ASSISTANT", "[]", null, 2L, "FAILED")
+        messageDao.inserted += failed
+        searchEventDao.events += SearchEventEntity(1L, 6L, failed.id, 2L, "q", "FAILED", "SEARCH", "[]")
+        api.scripts += listOf(ChatEvent.Token("retry-ok"), ChatEvent.Done)
+
+        launch { repo.retry(6L, settings, null, failed.id).collect {} }
+        advanceUntilIdle()
+
+        assertTrue(searchEventDao.events.none { it.messageId == failed.id })
     }
 }

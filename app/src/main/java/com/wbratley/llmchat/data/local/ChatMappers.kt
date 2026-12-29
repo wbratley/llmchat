@@ -40,7 +40,8 @@ internal fun ChatMessage.toEntity(): MessageEntity = MessageEntity(
     partsJson = json.encodeToString(contentPartList, parts),
     reasoning = reasoning,
     createdAt = createdAt,
-    status = status.name
+    status = status.name,
+    error = error
 )
 
 internal fun MessageEntity.fromEntity(searchEvents: List<SearchEvent> = emptyList()): ChatMessage = ChatMessage(
@@ -51,6 +52,7 @@ internal fun MessageEntity.fromEntity(searchEvents: List<SearchEvent> = emptyLis
     reasoning = reasoning,
     createdAt = createdAt,
     status = MessageStatus.valueOf(status),
+    error = error,
     searchEvents = searchEvents
 )
 

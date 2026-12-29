@@ -76,6 +76,11 @@ class FakeSearchEventDao : SearchEventDao {
         checkNotCancelled()
         events.removeAll { it.sessionId == sessionId }
     }
+
+    override suspend fun deleteByMessage(messageId: Long) {
+        checkNotCancelled()
+        events.removeAll { it.messageId == messageId }
+    }
 }
 
 /** In-memory [MessageDao] for JVM tests, with the same cancellation behavior as [FakeSessionDao]. */
