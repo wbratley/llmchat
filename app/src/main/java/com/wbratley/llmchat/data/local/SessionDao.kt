@@ -3,6 +3,7 @@ package com.wbratley.llmchat.data.local
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -22,6 +23,11 @@ interface SessionDao {
     @Query("UPDATE sessions SET title = :title WHERE id = :id AND (title IS NULL OR title = '')")
     suspend fun setTitleIfBlank(id: Long, title: String)
 
+    /**
+     * Atomic: the FKs (ON DELETE CASCADE) remove the session's messages and
+     * search events in the same transaction.
+     */
+    @Transaction
     @Query("DELETE FROM sessions WHERE id = :id")
     suspend fun delete(id: Long)
 }

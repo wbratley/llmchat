@@ -3,6 +3,7 @@ package com.wbratley.llmchat.di
 import android.content.Context
 import androidx.room.Room
 import com.wbratley.llmchat.data.local.ChatDatabase
+import com.wbratley.llmchat.data.local.ChatMigrations
 import com.wbratley.llmchat.data.local.MessageDao
 import com.wbratley.llmchat.data.local.SearchEventDao
 import com.wbratley.llmchat.data.local.SessionDao
@@ -22,7 +23,9 @@ object DatabaseModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): ChatDatabase =
-        Room.databaseBuilder(context, ChatDatabase::class.java, ChatDatabase.DB_NAME).build()
+        Room.databaseBuilder(context, ChatDatabase::class.java, ChatDatabase.DB_NAME)
+            .addMigrations(ChatMigrations.MIGRATION_4_5)
+            .build()
 
     @Provides
     fun provideSessionDao(db: ChatDatabase): SessionDao = db.sessions()

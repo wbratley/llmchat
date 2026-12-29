@@ -65,6 +65,11 @@ android {
         }
     }
 
+    sourceSets {
+        // Exported Room schemas as androidTest assets, for MigrationTestHelper.
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

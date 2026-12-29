@@ -92,8 +92,11 @@ constructor(
     )
 
     override suspend fun deleteSession(sessionId: Long) {
-        messageDao.deleteBySession(sessionId)
+        // Children before parents: search_events references the session and
+        // its messages (FK CASCADE covers the rest, this is explicit so the
+        // order is visible where it must hold).
         searchEventDao.deleteBySession(sessionId)
+        messageDao.deleteBySession(sessionId)
         sessionDao.delete(sessionId)
     }
 
