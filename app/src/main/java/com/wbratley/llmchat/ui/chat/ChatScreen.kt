@@ -74,9 +74,14 @@ fun chatScreen(viewModel: ChatViewModel = hiltViewModel(), onBack: () -> Unit) {
     var pendingSearchToggle by remember { mutableStateOf<Boolean?>(null) }
 
     val listState = rememberLazyListState()
+    // Keep the last item in view as it grows: a plain (unanimated) jump per
+    // token (the last item is the streaming bubble while generating). If the
+    // last item is not visible the user has scrolled up, so leave the list
+    // alone.
     LaunchedEffect(state.text, messages) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+        val last = listState.layoutInfo.totalItemsCount - 1
+        if (last >= 0 && listState.layoutInfo.visibleItemsInfo.any { it.index == last }) {
+            listState.scrollToItem(last)
         }
     }
 
