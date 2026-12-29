@@ -39,10 +39,16 @@ interface ChatApi {
     /**
      * Streams chat completion events for [request]. Events arrive in
      * order: `Thinking` deltas, then `Token` deltas, then exactly one
-     * terminal event ([ChatEvent.Done] or [ChatEvent.Error]).
+     * terminal event — [ChatEvent.Done] on success or [ChatEvent.Error]
+     * on failure — after which the flow completes.
      *
-     * The stream may also complete silently (no terminal event) if
-     * collection is cancelled.
+     * Callers treat flow completion, not the terminal event, as the
+     * end-of-stream signal: both terminal outcomes end the flow, and an
+     * errored stream completes after its [ChatEvent.Error] (no
+     * [ChatEvent.Done] follows).
+     *
+     * The stream may also complete without a terminal event if collection
+     * is cancelled.
      */
     fun stream(settings: ServerSettings, request: ChatRequest): Flow<ChatEvent>
 

@@ -40,6 +40,13 @@ class ServerSettingsTest {
     }
 
     @Test
+    fun rejectsPortWithoutHost() {
+        assertNull(ServerSettings.normalizeUrl("http://:8080"))
+        assertNull(ServerSettings.normalizeUrl(":8080"))
+        assertNull(ServerSettings.normalizeUrl(":8080/"))
+    }
+
+    @Test
     fun keepsPathAndPort() {
         assertEquals("http://a:8080/v1", ServerSettings.normalizeUrl("http://a:8080/v1"))
     }

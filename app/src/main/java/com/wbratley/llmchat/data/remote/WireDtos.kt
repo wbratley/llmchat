@@ -73,16 +73,6 @@ data class WirePart(
             )
         }
     }
-
-    fun toDomain(): ContentPart? = when (type) {
-        "text" -> text?.let { ContentPart.Text(it) }
-
-        "image_url" -> imageUrl?.url?.let {
-            ContentPart.Image(dataUrl = it, mimeType = "image/unknown", width = 0, height = 0)
-        }
-
-        else -> null
-    }
 }
 
 @Serializable

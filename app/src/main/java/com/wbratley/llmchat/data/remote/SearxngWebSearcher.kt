@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -16,14 +17,22 @@ import okhttp3.Request
  * Flood-gate: the only host contacted is the [endpoint] passed per call;
  * the query is URL-encoded and travels as a single query parameter.
  * No page bodies are requested — SearXNG returns titles/urls/snippets.
+ *
+ * The JSON API has no result-count parameter, so [maxResults] is applied
+ * client-side ([List.take]) after the response arrives.
  */
 class SearxngWebSearcher(private val client: OkHttpClient, private val json: Json = Json { ignoreUnknownKeys = true }) :
     WebSearcher {
 
     override suspend fun search(endpoint: String, query: String, maxResults: Int): List<SearchResult> =
         withContext(Dispatchers.IO) {
-            val base = endpoint.trimEnd('/')
-            val url = "$base/search?format=json&q=${urlEncode(query)}"
+            val url = "${endpoint.trimEnd('/')}/search".toHttpUrlOrNull()
+                ?.newBuilder()
+                ?.apply {
+                    addQueryParameter("format", "json")
+                    addQueryParameter("q", query)
+                }?.build()
+                ?: throw IOException("Bad search endpoint URL: $endpoint")
             val request = Request.Builder().url(url).get().build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
@@ -36,8 +45,6 @@ class SearxngWebSearcher(private val client: OkHttpClient, private val json: Jso
                     .map { it.toDomain() }
             }
         }
-
-    private fun urlEncode(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
 }
 
 @Serializable

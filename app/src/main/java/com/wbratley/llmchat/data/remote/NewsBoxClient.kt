@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -23,9 +24,12 @@ class NewsBoxClient(private val client: OkHttpClient, private val json: Json = J
 
     override suspend fun news(endpoint: String, topic: String, limit: Int): List<NewsCluster> =
         withContext(Dispatchers.IO) {
-            val base = endpoint.trimEnd('/')
-            val topicParam = if (topic.isBlank()) "" else "&topic=${urlEncode(topic)}"
-            val url = "$base/news?limit=$limit$topicParam"
+            val builder = "${endpoint.trimEnd('/')}/news".toHttpUrlOrNull()?.newBuilder()
+            builder?.addQueryParameter("limit", limit.toString())
+            if (topic.isNotBlank()) {
+                builder?.addQueryParameter("topic", topic)
+            }
+            val url = builder?.build() ?: throw IOException("Bad news endpoint URL: $endpoint")
             val request = Request.Builder().url(url).get().build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
@@ -36,8 +40,6 @@ class NewsBoxClient(private val client: OkHttpClient, private val json: Json = J
                 json.decodeFromString(NewsResponse.serializer(), body).clusters.map { it.toDomain() }
             }
         }
-
-    private fun urlEncode(s: String): String = java.net.URLEncoder.encode(s, "UTF-8")
 }
 
 @Serializable

@@ -63,7 +63,7 @@ class SearxngWebSearcherTest {
 
         val recorded = server.takeRequest()
         assertEquals("GET", recorded.method)
-        assertEquals("/search?format=json&q=solar+power", recorded.target)
+        assertEquals("/search?format=json&q=solar%20power", recorded.target)
     }
 
     @Test
@@ -73,7 +73,7 @@ class SearxngWebSearcherTest {
         searcher.search(server.url("/").toString(), "a b & c", 5)
 
         val recorded = server.takeRequest()
-        assertTrue(recorded.target!!.startsWith("/search?format=json&q=a+b+%26+c"))
+        assertTrue(recorded.target!!.startsWith("/search?format=json&q=a%20b%20%26%20c"))
     }
 
     @Test

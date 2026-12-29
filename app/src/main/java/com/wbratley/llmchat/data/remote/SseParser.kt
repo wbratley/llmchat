@@ -25,12 +25,10 @@ class SseParser {
         for (ch in text) {
             when {
                 ch == '\n' -> {
-                    if (pendingCr) {
-                        // \r\n: one line break, handled here.
-                        events += processLine()
-                    } else {
-                        events += processLine()
-                    }
+                    // A bare \n, or the \n of a \r\n pair: either way it is
+                    // exactly one line break (a pending bare \r was already
+                    // finalised as a break, so nothing to undo).
+                    events += processLine()
                 }
 
                 ch == '\r' -> {

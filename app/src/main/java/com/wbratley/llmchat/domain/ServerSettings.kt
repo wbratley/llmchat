@@ -19,7 +19,9 @@ data class ServerSettings(val serverUrl: String, val model: String, val apiKey: 
             if (!url.startsWith("http://") && !url.startsWith("https://")) {
                 url = "http://$url"
             }
-            val host = url.substringAfter("://", "").substringBefore('/')
+            // The host (up to the port) must be non-empty: `http://:8080`
+            // has a port but no host.
+            val host = url.substringAfter("://", "").substringBefore('/').substringBefore(':')
             if (host.isEmpty()) return null
             return url.trimEnd('/')
         }
