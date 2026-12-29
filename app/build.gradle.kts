@@ -47,6 +47,11 @@ android {
             "DEFAULT_SEARCH_URL",
             "\"http://192.168.8.184:8888\""
         )
+        buildConfigField(
+            "String",
+            "DEFAULT_NEWS_URL",
+            "\"http://192.168.8.184:8899\""
+        )
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

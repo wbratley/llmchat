@@ -75,14 +75,14 @@ fun settingsScreen(viewModel: SettingsViewModel = hiltViewModel(), onBack: () ->
             )
 
             Text(
-                text = "Web search",
+                text = "Web search & news",
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
             )
             Text(
-                text = "Leave the URL empty to disable web search everywhere. " +
-                    "Per-conversation, enable it from the chat screen's search icon; " +
-                    "every search is logged under its reply.",
+                text = "Leave a URL empty to disable that tool everywhere. " +
+                    "Per-conversation, enable them from the chat screen's search icon; " +
+                    "every tool call is logged under its reply.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 8.dp)
@@ -92,6 +92,14 @@ fun settingsScreen(viewModel: SettingsViewModel = hiltViewModel(), onBack: () ->
                 onValueChange = viewModel::onSearchUrlChange,
                 label = { Text("SearXNG URL (empty = search off)") },
                 placeholder = { Text("http://192.168.8.184:8888") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = state.newsUrl,
+                onValueChange = viewModel::onNewsUrlChange,
+                label = { Text("News URL (empty = news off)") },
+                placeholder = { Text("http://192.168.8.184:8899") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )

@@ -10,6 +10,7 @@ import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.MessageStatus
 import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.SettingsStore
+import com.wbratley.llmchat.domain.ToolKind
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -43,9 +44,12 @@ data class ChatState(
     val error: String? = null,
     /** Web search enabled for this conversation (off by default). */
     val searchEnabled: Boolean = false,
-    /** Search queries in flight for the streaming reply (chips under it). */
-    val searching: List<String> = emptyList()
+    /** Web tool calls in flight for the streaming reply (chips under it). */
+    val searching: List<InFlightTool> = emptyList()
 )
+
+/** A web tool call (search or news) in flight for the streaming reply. */
+data class InFlightTool(val kind: ToolKind, val query: String)
 
 @HiltViewModel
 class ChatViewModel
@@ -146,9 +150,14 @@ constructor(
                     _state.update { st ->
                         when (event) {
                             is ChatEvent.Token -> st.copy(text = st.text + event.text)
+
                             is ChatEvent.Thinking -> st.copy(thinking = st.thinking + event.text)
-                            is ChatEvent.SearchStarted -> st.copy(searching = st.searching + event.query)
+
+                            is ChatEvent.SearchStarted ->
+                                st.copy(searching = st.searching + InFlightTool(event.kind, event.query))
+
                             is ChatEvent.Error -> st.copy(error = event.message)
+
                             ChatEvent.Done -> st
                         }
                     }

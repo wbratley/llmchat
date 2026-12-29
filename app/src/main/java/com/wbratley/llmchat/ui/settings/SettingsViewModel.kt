@@ -30,6 +30,7 @@ data class SettingsState(
     val normalizedUrl: String? = null,
     val test: TestState = TestState.Idle,
     val searchUrl: String = "",
+    val newsUrl: String = "",
     val searchMaxResults: String = "5",
     val searchAllowDomains: String = "",
     val searchBlockDomains: String = ""
@@ -52,6 +53,7 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
                 apiKey = saved.apiKey.orEmpty(),
                 normalizedUrl = ServerSettings.normalizeUrl(saved.serverUrl),
                 searchUrl = savedSearch.endpoint,
+                newsUrl = savedSearch.newsEndpoint,
                 searchMaxResults = savedSearch.maxResults.toString(),
                 searchAllowDomains = savedSearch.allowedDomains.joinToString(", "),
                 searchBlockDomains = savedSearch.blockedDomains.joinToString(", ")
@@ -75,6 +77,10 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
 
     fun onSearchUrlChange(searchUrl: String) {
         _state.update { it.copy(searchUrl = searchUrl) }
+    }
+
+    fun onNewsUrlChange(newsUrl: String) {
+        _state.update { it.copy(newsUrl = newsUrl) }
     }
 
     fun onSearchMaxResultsChange(searchMaxResults: String) {
@@ -120,7 +126,8 @@ class SettingsViewModel @Inject constructor(private val settingsStore: SettingsS
                 endpoint = s.searchUrl.trim(),
                 maxResults = s.searchMaxResults.trim().toIntOrNull()?.coerceIn(1, 20) ?: 5,
                 allowedDomains = splitDomains(s.searchAllowDomains),
-                blockedDomains = splitDomains(s.searchBlockDomains)
+                blockedDomains = splitDomains(s.searchBlockDomains),
+                newsEndpoint = s.newsUrl.trim()
             )
         )
     }

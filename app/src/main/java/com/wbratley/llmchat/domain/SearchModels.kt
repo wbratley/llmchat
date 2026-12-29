@@ -2,33 +2,57 @@ package com.wbratley.llmchat.domain
 
 import kotlinx.serialization.Serializable
 
+/** Which web tool a fenced block, event, or log row refers to. */
+enum class ToolKind {
+    /** General web search (SearXNG). */
+    SEARCH,
+
+    /** Spectrum news (live RSS feeds, clustered). */
+    NEWS
+}
+
 /** A web search result shown to the model: a pointer only, never page bodies. */
 @Serializable
 data class SearchResult(val title: String, val url: String, val snippet: String?)
 
 /**
- * One web search the model issued. Persisted per conversation (search_events)
- * and rendered on the assistant message that issued it.
+ * One web tool call the model issued. Persisted per conversation
+ * (search_events) and rendered on the assistant message that issued it.
+ *
+ * For [ToolKind.NEWS], [query] is the topic ("", for the overview, meaning
+ * "today's top stories") and [results] is the cluster articles flattened
+ * with their outlet in [SearchResult.snippet] ("Outlet [lean] …").
  */
 data class SearchEvent(
     val query: String,
     val status: MessageStatus,
     /** Results actually shown to the model (after domain filtering). */
-    val results: List<SearchResult>
+    val results: List<SearchResult>,
+    val kind: ToolKind = ToolKind.SEARCH
 )
 
 /**
- * Per-request web-search settings, kept per-call so the UI can change them
+ * Per-request web settings, kept per-call so the UI can change them
  * mid-session and tests can vary them.
  */
 data class SearchSettings(
     val endpoint: String,
     val maxResults: Int,
     val allowedDomains: List<String>,
-    val blockedDomains: List<String>
+    val blockedDomains: List<String>,
+    val newsEndpoint: String = ""
 ) {
-    /** Search is available only when an endpoint is configured. */
-    val enabled: Boolean get() = endpoint.isNotBlank()
+    /** General search is available only when an endpoint is configured. */
+    val searchAvailable: Boolean get() = endpoint.isNotBlank()
+
+    /**
+     * Spectrum news is available only when an endpoint is configured. Empty
+     * (the default) means news is off; search-only setups pass nothing.
+     */
+    val newsAvailable: Boolean get() = newsEndpoint.isNotBlank()
+
+    /** At least one web tool is available. */
+    val enabled: Boolean get() = searchAvailable || newsAvailable
 }
 
 /**

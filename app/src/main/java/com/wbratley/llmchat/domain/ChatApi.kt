@@ -17,10 +17,10 @@ sealed class ChatEvent {
     data object Done : ChatEvent()
 
     /**
-     * The model asked for a web search with [query] (in flight). UI shows
-     * it in the streaming bubble; the call is logged on the message.
+     * The model asked for a web tool with [query] (in flight). UI shows it
+     * in the streaming bubble; the call is logged on the message.
      */
-    data class SearchStarted(val query: String) : ChatEvent()
+    data class SearchStarted(val query: String, val kind: ToolKind) : ChatEvent()
 
     /** The request failed; [message] is a human-readable description. */
     data class Error(val message: String) : ChatEvent()

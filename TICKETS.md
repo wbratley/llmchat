@@ -201,6 +201,42 @@ see README-llmchat.md).
    now returns null unless the session toggle is on, so the repository never
    injects the search protocol for a search-off conversation.
 
+## T12 — Spectrum news feeds (per-session, logged, egress-constrained)
+
+A second web tool next to search: live UK news across the political spectrum,
+backed by the LAN `newsbox` service (`GET /news?limit=&topic=`, clustered
+headlines from ~10 outlets; source of truth for feeds/clustering is the local
+`newshash` project). Same rules as T11: off by default, per-session toggle,
+every call logged, model influences only topic/limit — never the host.
+
+- [x] `domain.NewsFetcher` / `NewsModels` (outlet, lean, cluster)
+- [x] `data.remote.NewsBoxClient` (OkHttp, JSON, size caps via limit 1-10)
+- [x] `ToolKind { SEARCH, NEWS }`; `SearchEvent.kind`; `search_events.kind`
+      column (schema v3, auto-migration)
+- [x] `WebToolDetector` (was `SearchBlockDetector`) parses ```search and
+      ```news; empty topic = "today's top stories"
+- [x] `SearchSettings.newsEndpoint` + settings field ("empty = news off")
+- [x] Repository: news branch in the tool loop, results rendered to the model
+      as "Outlet [lean]: title — url" clusters
+- [x] UI: news chip under the reply (`ic_news`), in-flight "Fetching news…"
+- [x] Tests: detector (news fence, empty topic, limit clamp), repository
+      (news happy path, missing endpoint, fetcher failure), settings store
+
+**DoD:** with web tools ON, "top stories across the spectrum" → a NEWS row in
+`search_events`, a chip under the reply, and an answer citing outlets; with
+tools OFF nothing is fetched. No code path reaches any host other than the
+configured llama / searxng / newsbox endpoints.
+
+**Status 2026-12-28:** code-complete, 120 JVM tests green. On-device E2E was
+blocked by the model emitting its native XML tool-call format (tracked as
+GitHub issues #1–#7, see below) — fixed in the follow-up commits.
+
+### GitHub issues (quality pass 2026-12-28)
+
+Bugs and hardening items live in the GitHub issue tracker
+(https://github.com/wbratley/llmchat/issues), prefixed by priority
+(`[P0]`…`[P3]`). #1–#7 were fixed directly; the rest are delegated.
+
 ---
 
 ### Dependencies
@@ -210,6 +246,6 @@ T1 → T2 → T3 ─┐
               ├→ T5 → T6 → T7 ─┐
               └→ T4 ───────────┘        ├→ T9 → T10
                                         ├→ T8
-                                        └→ T11 (after T6)
+                                        └→ T11 → T12 (after T6)
 ```
 (T3/T4 parallelizable; T7/T8/T11 parallelizable after T6.)

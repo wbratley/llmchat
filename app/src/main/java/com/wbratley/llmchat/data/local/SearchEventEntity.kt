@@ -3,6 +3,7 @@ package com.wbratley.llmchat.data.local
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.wbratley.llmchat.domain.ToolKind
 
 /**
  * One web search the model issued, per conversation. The durable log behind
@@ -18,6 +19,8 @@ data class SearchEventEntity(
     val query: String,
     /** [MessageStatus] name. */
     val status: String,
+    /** [ToolKind] name: "SEARCH" or "NEWS". */
+    @androidx.room.ColumnInfo(defaultValue = "SEARCH") val kind: String,
     /** JSON list of {title, url, snippet} results shown to the model. */
     val resultsJson: String
 )

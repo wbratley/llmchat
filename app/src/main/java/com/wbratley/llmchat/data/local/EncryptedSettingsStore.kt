@@ -33,7 +33,8 @@ class EncryptedSettingsStore(private val prefs: SharedPreferences) : SettingsSto
         endpoint = prefs.getString(KEY_SEARCH_URL, null) ?: BuildConfig.DEFAULT_SEARCH_URL,
         maxResults = prefs.getInt(KEY_SEARCH_MAX, DEFAULT_SEARCH_MAX),
         allowedDomains = domains(prefs.getString(KEY_SEARCH_ALLOW, null)),
-        blockedDomains = domains(prefs.getString(KEY_SEARCH_BLOCK, null))
+        blockedDomains = domains(prefs.getString(KEY_SEARCH_BLOCK, null)),
+        newsEndpoint = prefs.getString(KEY_NEWS_URL, null) ?: BuildConfig.DEFAULT_NEWS_URL
     )
 
     override fun saveSearch(search: SearchSettings) {
@@ -42,6 +43,7 @@ class EncryptedSettingsStore(private val prefs: SharedPreferences) : SettingsSto
             .putInt(KEY_SEARCH_MAX, search.maxResults)
             .putString(KEY_SEARCH_ALLOW, search.allowedDomains.joinToString(","))
             .putString(KEY_SEARCH_BLOCK, search.blockedDomains.joinToString(","))
+            .putString(KEY_NEWS_URL, search.newsEndpoint)
             .apply()
     }
 
@@ -56,6 +58,7 @@ class EncryptedSettingsStore(private val prefs: SharedPreferences) : SettingsSto
         const val KEY_SEARCH_MAX = "search_max_results"
         const val KEY_SEARCH_ALLOW = "search_allow_domains"
         const val KEY_SEARCH_BLOCK = "search_block_domains"
+        const val KEY_NEWS_URL = "news_url"
         const val DEFAULT_SEARCH_MAX = 5
     }
 }

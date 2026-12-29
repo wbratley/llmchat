@@ -4,12 +4,16 @@ import com.wbratley.llmchat.domain.ChatEvent
 import com.wbratley.llmchat.domain.ChatMessage
 import com.wbratley.llmchat.domain.ChatSession
 import com.wbratley.llmchat.domain.ContentPart
+import com.wbratley.llmchat.domain.FakeNewsFetcher
 import com.wbratley.llmchat.domain.FakeWebSearcher
 import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.MessageStatus
+import com.wbratley.llmchat.domain.NewsArticle
+import com.wbratley.llmchat.domain.NewsCluster
 import com.wbratley.llmchat.domain.SearchResult
 import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
+import com.wbratley.llmchat.domain.ToolKind
 import com.wbratley.llmchat.domain.WallClock
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +44,29 @@ private val fenceScript: List<ChatEvent> = listOf(
     ChatEvent.Done
 )
 
+/** One fenced ```news block, split across several chunks. */
+private val newsFenceScript: List<ChatEvent> = listOf(
+    ChatEvent.Token("```news\n"),
+    ChatEvent.Token("{\n\"topic\": \"budget\",\n\"limit\": 3\n}\n"),
+    ChatEvent.Token("```"),
+    ChatEvent.Done
+)
+
+private val budgetClusters = listOf(
+    NewsCluster(
+        articles = listOf(
+            NewsArticle(
+                "The Independent",
+                "Left",
+                "Tax bill lands in Parliament",
+                "https://left.example/1",
+                "The bill raises taxes."
+            ),
+            NewsArticle("Daily Mail", "Right", "Government unveils tax plan", "https://right.example/2", null)
+        )
+    )
+)
+
 class ChatRepositoryImplTest {
 
     private val sessionDao = FakeSessionDao()
@@ -47,9 +74,11 @@ class ChatRepositoryImplTest {
     private val searchEventDao = FakeSearchEventDao()
     private val api = FakeChatApi()
     private val searcher = FakeWebSearcher()
+    private val newsFetcher = FakeNewsFetcher()
     private val clock: WallClock = WallClock { 1000L }
     private val settings = ServerSettings("http://test", "model-a", null)
     private val searchOn = SearchSettings("http://search", 5, emptyList(), emptyList())
+    private val newsOn = SearchSettings("http://search", 5, emptyList(), emptyList(), "http://news")
 
     private lateinit var repo: ChatRepositoryImpl
 
@@ -63,6 +92,7 @@ class ChatRepositoryImplTest {
             searchEventDao,
             api,
             searcher,
+            newsFetcher,
             clock,
             writeDispatcher = Dispatchers.Unconfined
         )
@@ -129,6 +159,7 @@ class ChatRepositoryImplTest {
             searchEventDao,
             api,
             searcher,
+            newsFetcher,
             clock,
             writeDispatcher = Dispatchers.IO
         )
@@ -301,7 +332,7 @@ class ChatRepositoryImplTest {
     fun deleteSession_removesMessagesAndSession() = runTest {
         sessionDao.sessions += SessionEntity(9L, "t", 1, 2, searchEnabled = false)
         messageDao.inserted += MessageEntity(1L, 9L, "USER", "[]", null, 1L, "OK")
-        searchEventDao.events += SearchEventEntity(1L, 9L, 1L, 1L, "q", "OK", "[]")
+        searchEventDao.events += SearchEventEntity(1L, 9L, 1L, 1L, "q", "OK", "SEARCH", "[]")
 
         repo.deleteSession(9L)
 
@@ -337,7 +368,7 @@ class ChatRepositoryImplTest {
         assertEquals(
             listOf(
                 ChatEvent.Token("Let me check. "),
-                ChatEvent.SearchStarted("solar power cost"),
+                ChatEvent.SearchStarted("solar power cost", ToolKind.SEARCH),
                 ChatEvent.Token("Panels now cost about $0.03/kWh."),
                 ChatEvent.Done
             ),
@@ -387,7 +418,7 @@ class ChatRepositoryImplTest {
         advanceUntilIdle()
 
         assertTrue(events.contains(ChatEvent.Error("Web search is not available")))
-        assertTrue(events.contains(ChatEvent.SearchStarted("solar power cost")))
+        assertTrue(events.contains(ChatEvent.SearchStarted("solar power cost", ToolKind.SEARCH)))
         assertTrue(searcher.calls.isEmpty())
         val assistant = messageDao.inserted[1]
         assertEquals("FAILED", assistant.status)
@@ -408,7 +439,7 @@ class ChatRepositoryImplTest {
 
         assertEquals(3, searcher.calls.size)
         assertEquals(3, searchEventDao.events.size)
-        assertTrue(events.contains(ChatEvent.Error("Web search limit reached for this reply")))
+        assertTrue(events.contains(ChatEvent.Error("Web tool limit reached for this reply")))
         val assistant = messageDao.inserted[1]
         assertEquals("FAILED", assistant.status)
     }
@@ -446,7 +477,7 @@ class ChatRepositoryImplTest {
         }
         advanceUntilIdle()
 
-        assertTrue(events.contains(ChatEvent.Error("Malformed search call from the model")))
+        assertTrue(events.contains(ChatEvent.Error("Malformed web tool call from the model")))
         val assistant = messageDao.inserted[1]
         assertEquals("FAILED", assistant.status)
     }
@@ -492,5 +523,77 @@ class ChatRepositoryImplTest {
         assertEquals(1, assistant.searchEvents.size)
         assertEquals("solar power cost", assistant.searchEvents.single().query)
         assertEquals(MessageStatus.OK, assistant.searchEvents.single().status)
+    }
+
+    @Test
+    fun send_newsFence_fetchesNewsAndPersistsEvent() = runTest {
+        newsFetcher.clusters = budgetClusters
+        api.scripts += newsFenceScript
+        api.scripts += listOf(ChatEvent.Token("answer"), ChatEvent.Done)
+
+        val events = mutableListOf<ChatEvent>()
+        launch {
+            repo.send(1L, settings, newsOn, listOf(ContentPart.Text("hi"))).collect { events += it }
+        }
+        advanceUntilIdle()
+
+        assertEquals(listOf(Triple("http://news", "budget", 3)), newsFetcher.calls)
+        assertTrue(searcher.calls.isEmpty())
+
+        val event = searchEventDao.events.single()
+        assertEquals("budget", event.query)
+        assertEquals("NEWS", event.kind)
+        assertEquals("OK", event.status)
+        assertTrue(event.resultsJson.contains("https://left.example/1"))
+        assertTrue(event.resultsJson.contains("Left"))
+
+        // The transcript fed back to the model names outlets and URLs.
+        val second = api.requests[1]
+        val resultsText = second.messages.last().parts.filterIsInstance<ContentPart.Text>().single().text
+        assertTrue(resultsText.contains("Tax bill lands in Parliament"))
+        assertTrue(resultsText.contains("https://left.example/1"))
+        assertTrue(resultsText.contains("[Left]"))
+
+        val messages = repo.messages(1L).first()
+        val assistant = messages.filter { it.role == MessageRole.ASSISTANT }.single()
+        assertEquals(ToolKind.NEWS, assistant.searchEvents.single().kind)
+        assertEquals(MessageStatus.OK, assistant.searchEvents.single().status)
+    }
+
+    @Test
+    fun send_newsFenceWithoutNewsEndpoint_fails() = runTest {
+        api.scripts += newsFenceScript
+
+        val events = mutableListOf<ChatEvent>()
+        launch {
+            repo.send(1L, settings, searchOn, listOf(ContentPart.Text("hi"))).collect { events += it }
+        }
+        advanceUntilIdle()
+
+        assertTrue(events.contains(ChatEvent.Error("News feeds are not available")))
+        assertTrue(events.contains(ChatEvent.SearchStarted("budget", ToolKind.NEWS)))
+        assertTrue(newsFetcher.calls.isEmpty())
+        val assistant = messageDao.inserted[1]
+        assertEquals("FAILED", assistant.status)
+    }
+
+    @Test
+    fun send_newsFetcherFailure_logsFailedEventAndFailsMessage() = runTest {
+        newsFetcher.shouldThrow = IOException("503")
+        api.scripts += newsFenceScript
+
+        val events = mutableListOf<ChatEvent>()
+        launch {
+            repo.send(1L, settings, newsOn, listOf(ContentPart.Text("hi"))).collect { events += it }
+        }
+        advanceUntilIdle()
+
+        val event = searchEventDao.events.single()
+        assertEquals("budget", event.query)
+        assertEquals("NEWS", event.kind)
+        assertEquals("FAILED", event.status)
+        assertTrue(events.any { it is ChatEvent.Error && it.message.startsWith("News feed fetch failed") })
+        val assistant = messageDao.inserted[1]
+        assertEquals("FAILED", assistant.status)
     }
 }

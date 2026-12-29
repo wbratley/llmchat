@@ -45,14 +45,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.wbratley.llmchat.R
 import com.wbratley.llmchat.domain.ChatMessage
 import com.wbratley.llmchat.domain.ContentPart
 import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.MessageStatus
+import com.wbratley.llmchat.domain.SearchEvent
+import com.wbratley.llmchat.domain.ToolKind
 
 /**
  * One conversation: message list, streaming assistant bubble with a
@@ -77,16 +81,16 @@ fun chatScreen(viewModel: ChatViewModel = hiltViewModel(), onBack: () -> Unit) {
     if (pendingSearchToggle != null) {
         AlertDialog(
             onDismissRequest = { pendingSearchToggle = null },
-            title = { Text(if (pendingSearchToggle == true) "Enable web search?" else "Disable web search?") },
+            title = { Text(if (pendingSearchToggle == true) "Enable web tools?" else "Disable web tools?") },
             text = {
                 Text(
                     if (pendingSearchToggle == true) {
-                        "The model may run web searches through your SearXNG " +
-                            "server for this conversation. Every search is logged " +
-                            "under its reply."
+                        "The model may use web tools (general search and the " +
+                            "spectrum news feeds) for this conversation. Every tool " +
+                            "call is logged under its reply."
                     } else {
-                        "The model will no longer be able to run web searches " +
-                            "in this conversation."
+                        "The model will no longer be able to use web tools " +
+                            "(search or news) in this conversation."
                     }
                 )
             },
@@ -245,7 +249,7 @@ private fun messageRow(message: ChatMessage, isTrailing: Boolean, streamingError
                 }
             }
             if (message.searchEvents.isNotEmpty()) {
-                searchChips(message.searchEvents.map { it.query })
+                searchChips(message.searchEvents)
             }
             if (!message.reasoning.isNullOrBlank()) {
                 thinkingExpander(text = message.reasoning.orEmpty())
@@ -280,7 +284,7 @@ private fun messageRow(message: ChatMessage, isTrailing: Boolean, streamingError
 }
 
 @Composable
-private fun streamingBubble(thinking: String, text: String, error: String?, searching: List<String>) {
+private fun streamingBubble(thinking: String, text: String, error: String?, searching: List<InFlightTool>) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -317,22 +321,30 @@ private fun streamingBubble(thinking: String, text: String, error: String?, sear
 }
 
 @Composable
-private fun searchChips(queries: List<String>) {
-    if (queries.isEmpty()) return
+private fun searchChips(events: List<SearchEvent>) {
+    if (events.isEmpty()) return
     Row(
         modifier = Modifier.padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        queries.forEach { query ->
+        events.forEach { event ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = null,
-                    modifier = Modifier.size(12.dp)
-                )
+                if (event.kind == ToolKind.NEWS) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_news),
+                        contentDescription = null,
+                        modifier = Modifier.size(12.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
                 Spacer(modifier = Modifier.width(3.dp))
                 Text(
-                    text = query,
+                    text = chipText(event),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -341,8 +353,14 @@ private fun searchChips(queries: List<String>) {
     }
 }
 
+private fun chipText(event: SearchEvent): String = if (event.kind == ToolKind.NEWS) {
+    if (event.query.isBlank()) "Top stories (spectrum news)" else "News: ${event.query}"
+} else {
+    event.query
+}
+
 @Composable
-private fun searchingRow(queries: List<String>) {
+private fun searchingRow(queries: List<InFlightTool>) {
     Row(
         modifier = Modifier.padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -353,11 +371,21 @@ private fun searchingRow(queries: List<String>) {
             strokeWidth = 1.5.dp
         )
         Text(
-            text = "Searching: ${queries.last()}…",
+            text = inFlightText(queries.last()),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+private fun inFlightText(tool: InFlightTool): String = when (tool.kind) {
+    ToolKind.NEWS -> if (tool.query.isBlank()) {
+        "Fetching today's top stories…"
+    } else {
+        "Fetching news for ${tool.query}…"
+    }
+
+    ToolKind.SEARCH -> "Searching: ${tool.query}…"
 }
 
 /** Collapsible model-reasoning section ("Thinking…"). */

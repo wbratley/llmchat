@@ -7,6 +7,7 @@ import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.MessageStatus
 import com.wbratley.llmchat.domain.SearchEvent
 import com.wbratley.llmchat.domain.SearchResult
+import com.wbratley.llmchat.domain.ToolKind
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
@@ -61,6 +62,7 @@ internal fun SearchEvent.toEntity(sessionId: Long, messageId: Long, createdAt: L
         createdAt = createdAt,
         query = query,
         status = status.name,
+        kind = kind.name,
         resultsJson = json.encodeToString(resultList, results)
     )
 
@@ -71,5 +73,6 @@ internal fun SearchEventEntity.fromEntity(): SearchEvent = SearchEvent(
         emptyList()
     } else {
         json.decodeFromString(resultList, resultsJson)
-    }
+    },
+    kind = ToolKind.valueOf(kind)
 )

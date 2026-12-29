@@ -88,3 +88,16 @@ class FakeWebSearcher : WebSearcher {
         return results
     }
 }
+
+/** Scripted [NewsFetcher] for repository tests. */
+class FakeNewsFetcher : NewsFetcher {
+    var clusters: List<NewsCluster> = emptyList()
+    var shouldThrow: Throwable? = null
+    val calls = mutableListOf<Triple<String, String, Int>>()
+
+    override suspend fun news(endpoint: String, topic: String, limit: Int): List<NewsCluster> {
+        calls += Triple(endpoint, topic, limit)
+        shouldThrow?.let { throw it }
+        return clusters
+    }
+}
