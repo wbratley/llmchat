@@ -227,9 +227,12 @@ every call logged, model influences only topic/limit — never the host.
 tools OFF nothing is fetched. No code path reaches any host other than the
 configured llama / searxng / newsbox endpoints.
 
-**Status 2026-12-28:** code-complete, 120 JVM tests green. On-device E2E was
-blocked by the model emitting its native XML tool-call format (tracked as
-GitHub issues #1–#7, see below) — fixed in the follow-up commits.
+**Status 2026-12-29:** done. 140 JVM tests green; on-device E2E verified
+(session 3 on the emulator: NEWS row in `search_events`, chip + spectrum-framed
+answer in the bubble). The blocker — the model emitting its native XML
+tool-call format — and six related defects were fixed in the four commits
+after `1d20c05` (GitHub issues #1–#7). Remaining hardening is tracked in the
+issue tracker (#8–#20).
 
 ### GitHub issues (quality pass 2026-12-28)
 
