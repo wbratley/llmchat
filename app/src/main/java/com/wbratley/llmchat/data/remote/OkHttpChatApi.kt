@@ -35,7 +35,7 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
         val httpRequest = Request.Builder()
             .url("${settings.serverUrl.trimEnd('/')}/v1/chat/completions")
             .header("Content-Type", "application/json")
-            .apply { if (settings.apiKey != null) header("Authorization", "Bearer ${settings.apiKey}") }
+            .authenticated(settings.apiKey)
             .post(body.toRequestBody("application/json".toMediaType()))
             .build()
         val call = client.newCall(httpRequest)
@@ -110,6 +110,7 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
         val httpRequest = Request.Builder()
             .url("${settings.serverUrl.trimEnd('/')}/v1/models")
             .get()
+            .authenticated(settings.apiKey)
             .build()
         val call = client.newCall(httpRequest)
         return try {
@@ -126,6 +127,10 @@ class OkHttpChatApi(private val client: OkHttpClient) : ChatApi {
             call.cancel()
         }
     }
+
+    /** Adds the `Authorization: Bearer` header when [apiKey] is set. */
+    private fun Request.Builder.authenticated(apiKey: String?): Request.Builder =
+        apply { if (apiKey != null) header("Authorization", "Bearer $apiKey") }
 
     /** @return true to keep reading, false to stop the stream. */
     private suspend fun ProducerScope<ChatEvent>.handleData(data: String): Boolean {

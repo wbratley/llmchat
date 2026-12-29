@@ -18,6 +18,7 @@ import mockwebserver3.MockWebServer
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -209,7 +210,18 @@ class OkHttpChatApiTest {
             request("hi")
         ).toList()
 
-        assertEquals("Bearer secret-1", server.takeRequest().headers["Authorization"])
+        val recorded = server.takeRequest()
+        assertEquals("Bearer secret-1", recorded.headers["Authorization"])
+        assertEquals("/v1/chat/completions", recorded.target)
+    }
+
+    @Test
+    fun noApiKeyMeansNoAuthorizationHeader() = runTest {
+        server.enqueue(MockResponse.Builder().body(streamBody("""{"content":"ok"}""")).build())
+
+        api.stream(realSettings(), request("hi")).toList()
+
+        assertNull(server.takeRequest().headers["Authorization"])
     }
 
     @Test
@@ -260,7 +272,24 @@ class OkHttpChatApiTest {
         val models = api.fetchModels(realSettings())
 
         assertEquals(listOf("model-one", "model-two"), models)
-        assertEquals("/v1/models", server.takeRequest().target)
+        val recorded = server.takeRequest()
+        assertEquals("/v1/models", recorded.target)
+        assertNull(recorded.headers["Authorization"])
+    }
+
+    @Test
+    fun fetchModelsSendsAuthorizationHeader() = runTest {
+        server.enqueue(
+            MockResponse.Builder()
+                .body("""{"data":[{"id":"model-one"}]}""")
+                .build()
+        )
+
+        api.fetchModels(realSettings().copy(apiKey = "secret-2"))
+
+        val recorded = server.takeRequest()
+        assertEquals("/v1/models", recorded.target)
+        assertEquals("Bearer secret-2", recorded.headers["Authorization"])
     }
 
     @Test
