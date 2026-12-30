@@ -134,7 +134,7 @@ lives in secrets — never committed (same as `noted`).
 
 ## Out of scope / stretch (after MVP)
 
-Markdown rendering w/ code blocks, regenerate last answer, conversation
+Regenerate last answer, conversation
 search/delete, theme picker, CI emulator job for instrumented tests,
 Google Play (AAB + Play signing — separate track later).
 

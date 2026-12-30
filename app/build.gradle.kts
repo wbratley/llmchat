@@ -112,6 +112,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("androidx.security:security-crypto:1.1.0")
 
+    // Markdown rendering of message text (GFM: bold, lists, code, links).
+    // Links are clickable: the renderer opens them through the platform
+    // UriHandler, which fires a browser ACTION_VIEW on Android.
+    implementation("com.mikepenz:multiplatform-markdown-renderer:0.47.0")
+
     implementation("androidx.room:room-runtime:$roomVersion")
     implementation("androidx.room:room-ktx:$roomVersion")
     ksp("androidx.room:room-compiler:$roomVersion")

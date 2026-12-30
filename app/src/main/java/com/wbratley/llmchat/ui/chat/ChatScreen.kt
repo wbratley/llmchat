@@ -46,9 +46,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mikepenz.markdown.compose.Markdown
+import com.mikepenz.markdown.model.DefaultMarkdownColors
+import com.mikepenz.markdown.model.DefaultMarkdownTypography
+import com.mikepenz.markdown.model.markdownAlertColors
 import com.wbratley.llmchat.R
 import com.wbratley.llmchat.domain.ChatMessage
 import com.wbratley.llmchat.domain.ContentPart
@@ -258,7 +266,7 @@ private fun messageRow(message: ChatMessage, isTrailing: Boolean, onRetry: () ->
         ) {
             message.parts.forEach { part ->
                 when (part) {
-                    is ContentPart.Text -> Text(text = part.text)
+                    is ContentPart.Text -> markdownText(part.text, isUser)
 
                     // Images render in T7; show a placeholder until then.
                     is ContentPart.Image -> Text(text = "[image]")
@@ -323,7 +331,7 @@ private fun streamingBubble(thinking: String, text: String, error: String?, sear
                 searchingRow(searching)
             }
             if (text.isNotEmpty()) {
-                Text(text = text)
+                markdownText(text, isUser = false)
             }
             if (error != null) {
                 Text(
@@ -402,6 +410,57 @@ private fun inFlightText(tool: InFlightTool): String = when (tool.kind) {
     }
 
     ToolKind.SEARCH -> "Searching: ${tool.query}…"
+}
+
+/**
+ * Message text rendered as markdown (GFM: headings, bold, lists, code,
+ * tables, links).
+ *
+ * Links are clickable: the renderer's default annotator opens them via
+ * the platform UriHandler, which fires a browser ACTION_VIEW intent on
+ * Android. Colours derive from the bubble's background so the same
+ * renderer works in user (primaryContainer) and assistant (surfaceVariant)
+ * bubbles.
+ */
+@Composable
+private fun markdownText(text: String, isUser: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val onBackground = if (isUser) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val t = MaterialTheme.typography
+    val mono = t.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+    Markdown(
+        content = text,
+        colors = DefaultMarkdownColors(
+            text = onBackground,
+            codeBackground = onBackground.copy(alpha = 0.10f),
+            inlineCodeBackground = onBackground.copy(alpha = 0.08f),
+            highlightText = onBackground,
+            highlightBackground = onBackground.copy(alpha = 0.10f),
+            dividerColor = onBackground.copy(alpha = 0.20f),
+            tableBackground = onBackground.copy(alpha = 0.05f),
+            alert = markdownAlertColors()
+        ),
+        typography = DefaultMarkdownTypography(
+            h1 = t.titleLarge,
+            h2 = t.titleMedium,
+            h3 = t.titleSmall,
+            h4 = t.titleSmall,
+            h5 = t.bodyLarge.copy(fontWeight = FontWeight.Bold),
+            h6 = t.bodyMedium.copy(fontWeight = FontWeight.Bold),
+            text = t.bodyLarge,
+            code = mono,
+            inlineCode = mono,
+            quote = t.bodyLarge,
+            paragraph = t.bodyLarge,
+            ordered = t.bodyLarge,
+            bullet = t.bodyLarge,
+            list = t.bodyLarge,
+            textLink = TextLinkStyles(style = SpanStyle(color = scheme.primary)),
+            table = t.bodyMedium
+        ),
+        modifier = Modifier.fillMaxWidth(),
+        retainState = true
+    )
 }
 
 /** Collapsible model-reasoning section ("Thinking…"). */
