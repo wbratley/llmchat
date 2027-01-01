@@ -1,5 +1,5 @@
 package com.wbratley.llmchat.domain
-
+import java.io.IOException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,8 +95,24 @@ class FakeNewsFetcher : NewsFetcher {
     var shouldThrow: Throwable? = null
     val calls = mutableListOf<Triple<String, String, Int>>()
 
-    override suspend fun news(endpoint: String, topic: String, limit: Int): List<NewsCluster> {
+    var groups: List<NewsGroup> = listOf(NewsGroup.SPECTRUM)
+    var groupsError: IOException? = null
+    val newsCalls = mutableListOf<Map<String, String?>>()
+
+    override suspend fun groups(endpoint: String): List<NewsGroup> {
+        groupsError?.let { throw it }
+        return groups
+    }
+
+    override suspend fun news(
+        endpoint: String,
+        topic: String,
+        limit: Int,
+        group: String,
+        hours: Int?
+    ): List<NewsCluster> {
         calls += Triple(endpoint, topic, limit)
+        newsCalls += mapOf("endpoint" to endpoint, "topic" to topic, "group" to group, "hours" to hours?.toString())
         shouldThrow?.let { throw it }
         return clusters
     }

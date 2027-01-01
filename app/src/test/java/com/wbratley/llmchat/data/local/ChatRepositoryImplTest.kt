@@ -12,6 +12,7 @@ import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.MessageStatus
 import com.wbratley.llmchat.domain.NewsArticle
 import com.wbratley.llmchat.domain.NewsCluster
+import com.wbratley.llmchat.domain.NewsGroup
 import com.wbratley.llmchat.domain.SearchResult
 import com.wbratley.llmchat.domain.SearchSettings
 import com.wbratley.llmchat.domain.ServerSettings
@@ -829,6 +830,52 @@ class ChatRepositoryImplTest {
         assertTrue(
             toolMessages.last().parts.filterIsInstance<ContentPart.Text>().single().text.startsWith("Not executed")
         )
+    }
+
+    @Test
+    fun send_nativeNewsCall_passesGroupAndHoursAndDeclaresDiscoveredGroups() = runTest {
+        newsFetcher.clusters = budgetClusters
+        newsFetcher.groups = listOf(NewsGroup.SPECTRUM, NewsGroup("tech", "Technology", "AI and software."))
+        api.scripts += listOf(
+            ChatEvent.ToolCall("c1", "news", "{\"topic\": \"Anthropic\", \"group\": \"tech\", \"hours\": 336}"),
+            ChatEvent.Done
+        )
+        api.scripts += listOf(ChatEvent.Token("The Verge: Anthropic removes…"), ChatEvent.Done)
+
+        launch { repo.send(1L, nativeSettings, newsOn, listOf(ContentPart.Text("anthropic?"))).collect {} }
+        advanceUntilIdle()
+
+        // The tool the model saw lists the service's groups, with their descriptions.
+        val newsTool = api.requests[0].tools.single { it.name == "news" }
+        assertTrue(newsTool.parametersJson.contains("\"enum\":[\"spectrum\", \"tech\"]"))
+        assertTrue(newsTool.description.contains("tech = AI and software."))
+        // The model's group and window reached the fetcher.
+        assertEquals(
+            mapOf("endpoint" to "http://news", "topic" to "Anthropic", "group" to "tech", "hours" to "336"),
+            newsFetcher.newsCalls.single()
+        )
+        assertEquals("OK", messageDao.inserted[1].status)
+        val tool = api.requests[1].messages.single { it.role == MessageRole.TOOL }
+        assertTrue(
+            tool.parts.filterIsInstance<ContentPart.Text>().single().text.startsWith(
+                "News clusters for \"Anthropic\" from the tech news feeds:"
+            )
+        )
+    }
+
+    @Test
+    fun send_groupsUnavailable_declaresOnlyTheSpectrumGroup() = runTest {
+        newsFetcher.groupsError = java.io.IOException("HTTP 404")
+        newsFetcher.clusters = budgetClusters
+        api.scripts += listOf(ChatEvent.ToolCall("c1", "news", "{\"topic\": \"budget\"}"), ChatEvent.Done)
+        api.scripts += listOf(ChatEvent.Token("ok"), ChatEvent.Done)
+
+        launch { repo.send(1L, nativeSettings, newsOn, listOf(ContentPart.Text("budget?"))).collect {} }
+        advanceUntilIdle()
+
+        val newsTool = api.requests[0].tools.single { it.name == "news" }
+        assertTrue(newsTool.parametersJson.contains("\"enum\":[\"spectrum\"]"))
+        assertEquals("spectrum", newsFetcher.newsCalls.single()["group"])
     }
 
     @Test

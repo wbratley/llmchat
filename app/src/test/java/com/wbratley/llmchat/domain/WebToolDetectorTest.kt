@@ -415,4 +415,16 @@ class WebToolDetectorTest {
         assertEquals(emptyList<WebToolDetector.Output>(), detector.finish())
         assertEquals(WebToolDetector.Outcome.Malformed, detector.outcome)
     }
+
+    @Test
+    fun nativeNewsCallReadsGroupAndHours() {
+        val call = WebToolDetector.nativeCall("news", """{"topic":"AI","group":"tech","hours":336}""")
+        assertEquals("tech", call?.group)
+        assertEquals(336, call?.hours)
+
+        val odd = WebToolDetector.nativeCall("news", """{"topic":"AI","group":"all groups!","hours":9999}""")
+        assertEquals("spectrum", odd?.group) // not a plausible id -> default
+        assertEquals(336, odd?.hours) // clamped
+        assertEquals(null, WebToolDetector.nativeCall("news", """{"topic":"AI"}""")?.hours)
+    }
 }

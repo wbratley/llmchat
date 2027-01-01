@@ -11,6 +11,7 @@ import com.wbratley.llmchat.domain.MessageRole
 import com.wbratley.llmchat.domain.MessageStatus
 import com.wbratley.llmchat.domain.NewsCluster
 import com.wbratley.llmchat.domain.NewsFetcher
+import com.wbratley.llmchat.domain.NewsGroup
 import com.wbratley.llmchat.domain.SearchEvent
 import com.wbratley.llmchat.domain.SearchPolicy
 import com.wbratley.llmchat.domain.SearchResult
@@ -216,7 +217,7 @@ constructor(
                 val request = ChatRequest(
                     model = server.model,
                     messages = transcript,
-                    tools = if (native && search != null) toolDefinitions(search) else emptyList()
+                    tools = if (native && search != null) toolDefinitions(search, newsGroups(search)) else emptyList()
                 )
                 try {
                     chatApi.stream(server, request).collect { event ->
@@ -337,7 +338,9 @@ constructor(
                                     val clusters = newsFetcher.news(
                                         settings.newsEndpoint,
                                         parsed.query,
-                                        minOf(parsed.maxResults, settings.maxResults)
+                                        minOf(parsed.maxResults, settings.maxResults),
+                                        group = parsed.group,
+                                        hours = parsed.hours
                                     )
                                     searchEvents +=
                                         SearchEvent(
@@ -346,7 +349,7 @@ constructor(
                                             newsResults(clusters),
                                             ToolKind.NEWS
                                         )
-                                    newsMessage(parsed.query, clusters, remind = false)
+                                    newsMessage(parsed.query, clusters, remind = false, group = parsed.group)
                                 }
                             }
                         } catch (e: CancellationException) {
@@ -424,7 +427,9 @@ constructor(
                             val clusters = newsFetcher.news(
                                 searchSettings.newsEndpoint,
                                 toolCall.query,
-                                minOf(toolCall.maxResults, searchSettings.maxResults)
+                                minOf(toolCall.maxResults, searchSettings.maxResults),
+                                group = toolCall.group,
+                                hours = toolCall.hours
                             )
                             searchEvents += SearchEvent(
                                 toolCall.query,
@@ -432,7 +437,7 @@ constructor(
                                 newsResults(clusters),
                                 ToolKind.NEWS
                             )
-                            followUp = newsMessage(toolCall.query, clusters, remind = true)
+                            followUp = newsMessage(toolCall.query, clusters, remind = true, group = toolCall.group)
                         }
                     }
                 } catch (e: CancellationException) {
@@ -530,6 +535,25 @@ constructor(
         "Not executed: the per-turn limit of $cap tool calls was reached. " +
             "Answer with the results you already have; do not call more tools for this."
 
+    /**
+     * Outlet groups the news service can serve, cached for the process
+     * (newsbox's own list, so a new group needs no app update). Falls back to
+     * the spectrum group when the service cannot list them.
+     */
+    private val newsGroupsCache = mutableMapOf<String, Pair<Long, List<NewsGroup>>>()
+
+    private suspend fun newsGroups(settings: SearchSettings): List<NewsGroup> {
+        val key = settings.newsEndpoint
+        val cached = newsGroupsCache[key]
+        if (cached != null && clock.nowMs() - cached.first < NEWS_GROUPS_TTL_MS) return cached.second
+        val groups = runCatching { newsFetcher.groups(settings.newsEndpoint) }
+            .getOrNull()
+            .orEmpty()
+            .ifEmpty { listOf(NewsGroup.SPECTRUM) }
+        newsGroupsCache[key] = clock.nowMs() to groups
+        return groups
+    }
+
     private fun toolFailureMessage(kind: ToolKind, e: Exception): String = if (kind == ToolKind.NEWS) {
         "News feed fetch failed: ${e.message}"
     } else {
@@ -558,11 +582,18 @@ constructor(
         }
     }
 
-    private fun newsMessage(topic: String, clusters: List<NewsCluster>, remind: Boolean): String {
+    private fun newsMessage(
+        topic: String,
+        clusters: List<NewsCluster>,
+        remind: Boolean,
+        group: String = NewsGroup.SPECTRUM.id
+    ): String {
+        val feeds = if (group == NewsGroup.SPECTRUM.id) "the spectrum news feeds" else "the $group news feeds"
+        val order = if (group == NewsGroup.SPECTRUM.id) " (outlets ordered left to right)" else ""
         val header = if (topic.isBlank()) {
-            "Top stories from the spectrum news feeds right now:"
+            "Top stories from $feeds right now:"
         } else {
-            "News clusters for \"$topic\" from the spectrum news feeds (outlets ordered left to right):"
+            "News clusters for \"$topic\" from $feeds$order:"
         }
         if (clusters.isEmpty()) {
             return "$header\nNo matching coverage found. Answer the user's original request " +
@@ -649,10 +680,10 @@ constructor(
             val tools = mutableListOf<String>()
             if (settings.newsAvailable) {
                 tools +=
-                    "news — live news feeds from 10 UK outlets across the political spectrum " +
-                    "(left to right); articles covering the same event are grouped into story clusters. " +
-                    "\"topic\" may be empty (\"\") for today's top stories across the spectrum; " +
-                    "\"limit\" is the number of story clusters (1-10, default 5)."
+                    "news — live news feeds in outlet groups (spectrum: 10 UK outlets, left to right; " +
+                    "tech, world and others as listed on the tool); same-event articles are grouped into " +
+                    "story clusters. \"topic\" may be empty (\"\") for today's top stories; \"limit\" is the " +
+                    "number of story clusters (1-10, default 5); \"hours\" widens the look-back window up to 14 days."
             }
             if (settings.searchAvailable) {
                 tools +=
@@ -686,20 +717,32 @@ constructor(
         }
 
         /** The OpenAI function definitions for the configured tools (native calling). */
-        internal fun toolDefinitions(settings: SearchSettings): List<ToolDefinition> = buildList {
+        internal fun toolDefinitions(
+            settings: SearchSettings,
+            groups: List<NewsGroup> = listOf(NewsGroup.SPECTRUM)
+        ): List<ToolDefinition> = buildList {
             if (settings.newsAvailable) {
+                val groupList = groups.ifEmpty { listOf(NewsGroup.SPECTRUM) }
+                val groupEnum = groupList.joinToString(", ") { "\"${it.id}\"" }
+                val groupHelp = groupList.joinToString("; ") { "${it.id} = ${it.description}" }
                 add(
                     ToolDefinition(
                         name = "news",
-                        description = "Live news headlines from 10 UK outlets across the political spectrum " +
-                            "(left to right), grouped into story clusters. Use for current events, headlines, " +
-                            "and how different papers frame a story.",
+                        description = "Live news headlines from outlet groups, grouped into story clusters. " +
+                            "Pick the group that fits the subject: $groupHelp. Use for current events, " +
+                            "headlines, and how different outlets frame a story.",
                         parametersJson = "{\"type\":\"object\",\"properties\":{" +
                             "\"topic\":{\"type\":\"string\",\"description\":\"What to look for: a short " +
                             "noun phrase of 1-3 words (e.g. budget, Cuba, AI), no synonyms or explanations; " +
                             "an empty string returns today's top stories.\"}," +
                             "\"limit\":{\"type\":\"integer\",\"description\":\"Number of story clusters (1-10).\"," +
-                            "\"default\":5}}," +
+                            "\"default\":5}," +
+                            "\"group\":{\"type\":\"string\",\"enum\":[$groupEnum],\"description\":\"Outlet group. " +
+                            "spectrum is UK politics; tech for AI and technology companies; world for " +
+                            "international affairs.\"}," +
+                            "\"hours\":{\"type\":\"integer\",\"description\":\"How far back to look (hours, 1-336; " +
+                            "default 72). Widen to 336 when the topic is older than a few days or the recent " +
+                            "window came back empty.\"}}," +
                             "\"required\":[]}"
                     )
                 )
@@ -723,5 +766,6 @@ constructor(
         const val MAX_TOOLS_PER_TURN = 3
         const val MAX_SNIPPET_CHARS = 500
         const val MAX_NEWS_SNIPPET_CHARS = 200
+        const val NEWS_GROUPS_TTL_MS = 10 * 60 * 1000L
     }
 }

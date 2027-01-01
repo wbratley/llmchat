@@ -64,8 +64,18 @@ class WebToolDetector {
         /** Visible answer text, in stream order. */
         data class Text(val text: String) : Output
 
-        /** A complete, valid tool call (general search or spectrum news). */
-        data class ToolCall(val kind: ToolKind, val query: String, val maxResults: Int) : Output
+        /**
+         * A complete, valid tool call (general search or news). For news,
+         * [group] selects the outlet group and [hours] the look-back window
+         * (null = the service default); both only apply to native calls.
+         */
+        data class ToolCall(
+            val kind: ToolKind,
+            val query: String,
+            val maxResults: Int,
+            val group: String = "spectrum",
+            val hours: Int? = null
+        ) : Output
     }
 
     private data class Opener(val text: String, val kind: ToolKind?) {
@@ -401,7 +411,9 @@ class WebToolDetector {
             "news" -> Output.ToolCall(
                 ToolKind.NEWS,
                 args.string("topic").orEmpty(),
-                clamp(args.int("limit") ?: DEFAULT_LIMIT)
+                clamp(args.int("limit") ?: DEFAULT_LIMIT),
+                group = args.string("group")?.takeIf { GROUP.matches(it) } ?: "spectrum",
+                hours = args.int("hours")?.coerceIn(1, MAX_HOURS)
             )
 
             else -> null
@@ -432,6 +444,8 @@ class WebToolDetector {
         private const val DEFAULT_LIMIT = 5
         private const val MIN_CALL_RESULTS = 1
         private const val MAX_CALL_RESULTS = 10
+        private const val MAX_HOURS = 336
+        private val GROUP = Regex("[a-z]{2,24}")
 
         private fun openersPrefixes(opener: String) = listOf("\n$opener", opener)
     }
