@@ -695,8 +695,9 @@ constructor(
                             "(left to right), grouped into story clusters. Use for current events, headlines, " +
                             "and how different papers frame a story.",
                         parametersJson = "{\"type\":\"object\",\"properties\":{" +
-                            "\"topic\":{\"type\":\"string\",\"description\":\"What to look for; an empty string " +
-                            "returns today's top stories across the spectrum.\"}," +
+                            "\"topic\":{\"type\":\"string\",\"description\":\"What to look for: a short " +
+                            "noun phrase of 1-3 words (e.g. budget, Cuba, AI), no synonyms or explanations; " +
+                            "an empty string returns today's top stories.\"}," +
                             "\"limit\":{\"type\":\"integer\",\"description\":\"Number of story clusters (1-10).\"," +
                             "\"default\":5}}," +
                             "\"required\":[]}"
